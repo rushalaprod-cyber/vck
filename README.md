@@ -9,7 +9,7 @@ Même univers visuel que **ravenn**.
 
 vck fait partie de l'**Écosystème** : depuis l'appli hub, change ses 13 couleurs, sa police et la taille du
 texte, et déplace, masque ou renomme chacun de ses contrôles, page par page. Les changements s'appliquent
-en direct. Module copié dans `external/eco_skin` (spec 1).
+en direct. Module copié dans `modules/eco_skin` (spec 1).
 
 ## Installer
 

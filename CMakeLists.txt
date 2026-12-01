@@ -28,7 +28,7 @@ endif()
 
 # Effet audio qui recoit du MIDI (la voix entre, les notes MIDI jouent la porteuse).
 # AU : "music effect" (aumf) pour accepter le MIDI dans Logic / Ableton.
-juce_add_module(external/eco_skin) # Ecosysteme hub (look + disposition), copie de rushalaprod-cyber/ecosysteme
+juce_add_module(modules/eco_skin) # Ecosysteme hub (look + disposition), copie de rushalaprod-cyber/ecosysteme
 
 juce_add_plugin(vck
     COMPANY_NAME "vck"

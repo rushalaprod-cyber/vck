@@ -263,13 +263,86 @@ VckEditor::VckEditor (VckProcessor& p)
         c->setFixedAspectRatio (baseW / baseH);
         c->setSizeLimits ((int) (baseW * 0.6f), (int) (baseH * 0.6f), (int) (baseW * 1.6f), (int) (baseH * 1.6f));
     }
-    setSize ((int) (baseW * 0.88f), (int) (baseH * 0.88f));
+    setupSkin();
+    {
+        const auto ws = skin.windowSize ((int) (baseW * 0.88f), (int) (baseH * 0.88f));
+        setSize (ws.getWidth(), ws.getHeight());
+    }
     setPage (pgVocoder);
     refreshPresets();
     startTimerHz (15);
 }
 
 VckEditor::~VckEditor() { setLookAndFeel (nullptr); }
+
+//==============================================================================
+// Ecosysteme : couleurs, police, taille, et position / visibilite / nom de chaque controle.
+void VckEditor::setupSkin()
+{
+   #define VCK_ADD(n, argb, label, group) skin.addColour (#n, juce::String::fromUTF8 (label), juce::Colour ((juce::uint32) argb), juce::String::fromUTF8 (group));
+    VCK_COLOURS (VCK_ADD)
+   #undef VCK_ADD
+    skin.addFont ("main", "Police");
+
+    for (int i = 0; i < tabs.size(); ++i)
+        skin.registerControl (*tabs[i], "tab." + juce::String (i), {}, "Onglets");
+    for (int i = 0; i < slotBtns.size(); ++i)
+        skin.registerControl (*slotBtns[i], "slot." + juce::String (i), {}, juce::String::fromUTF8 ("En-tête"));
+    int n = 0;
+    for (auto* b : { &undoBtn, &redoBtn, &resetBtn, &prevBtn, &nextBtn, &saveBtn, &folderBtn, &importBtn, &copyBtn, &presetNameBtn })
+        skin.registerControl (*b, "header." + juce::String (n++), {}, juce::String::fromUTF8 ("En-tête"));
+    skin.registerControl (noLatency, "header.nolatency", {}, juce::String::fromUTF8 ("En-tête"));
+    skin.registerControl (bypass, "header.bypass", {}, juce::String::fromUTF8 ("En-tête"));
+    for (auto* c : std::initializer_list<juce::Component*> { &source, &robot, &voice, &width, &output })
+        skin.registerControl (*c, "out." + c->getComponentID(), {}, "Sortie", eco::canMove | eco::canHide);
+
+    std::map<juce::String, int> used;
+    for (auto& [c, pg] : pageOf)
+    {
+        auto key = c->getComponentID().isNotEmpty() ? c->getComponentID() : c->getName();
+        if (key.isEmpty()) key = "item";
+        key = key.retainCharacters ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-");
+        auto id = "p" + juce::String (pg) + "." + key;
+        if (const int k = used[id]++; k > 0) id << "-" << k;
+        const auto group = juce::isPositiveAndBelow (pg, tabs.size()) ? tabs[pg]->getButtonText() : "Page " + juce::String (pg + 1);
+        const bool hasText = dynamic_cast<juce::Button*> (c) != nullptr || dynamic_cast<juce::Label*> (c) != nullptr;
+        skin.registerControl (*c, id, {}, group, hasText ? eco::allFlags : (eco::canMove | eco::canHide));
+    }
+
+    skin.onChange = [this]
+    {
+        // anciennes couleurs -> nouvelles : remappe celles deja donnees aux potards et boutons
+       #define VCK_LIST(n, argb, label, group) ui::n,
+        const std::vector<juce::Colour> before { VCK_COLOURS (VCK_LIST) };
+       #define VCK_SET(n, argb, label, group) ui::n = skin.colour (#n);
+        VCK_COLOURS (VCK_SET)
+       #undef VCK_SET
+        const std::vector<juce::Colour> after { VCK_COLOURS (VCK_LIST) };
+       #undef VCK_LIST
+        auto remap = [&] (juce::Colour c)
+        {
+            for (size_t i = 0; i < before.size(); ++i) if (c == before[i]) return after[i];
+            return c;
+        };
+        std::function<void (juce::Component&)> walk = [&] (juce::Component& comp)
+        {
+            if (auto* s = dynamic_cast<juce::Slider*> (&comp))
+                s->setColour (juce::Slider::rotarySliderFillColourId, remap (s->findColour (juce::Slider::rotarySliderFillColourId)));
+            if (auto* b = dynamic_cast<juce::TextButton*> (&comp))
+                b->setColour (juce::TextButton::buttonOnColourId, remap (b->findColour (juce::TextButton::buttonOnColourId)));
+            for (auto* ch : comp.getChildren()) walk (*ch);
+        };
+        walk (*this);
+        ui::fontFamily = skin.fontFamily();
+        ui::fontScale = skin.fontScale();
+        lnf.refreshColours();
+        sendLookAndFeelChange();
+        background = {};
+        bgPage = -1;
+        repaint();
+    };
+    skin.attach (*this);
+}
 
 void VckEditor::openClipEditor()
 {
@@ -292,6 +365,7 @@ void VckEditor::setPage (int pg)
     browser.toFront (false);
     if (clipPage != nullptr) clipPage->toFront (false);
     repaint();
+    skin.applyLayout(); // Ecosysteme, toujours en dernier
 }
 
 void VckEditor::refreshPresets()

@@ -1,28 +1,44 @@
 #pragma once
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
+#include <eco_skin/eco_skin.h>
+
+#ifdef JucePlugin_VersionString
+ #define VCK_SKIN_VERSION JucePlugin_VersionString
+#else
+ #define VCK_SKIN_VERSION "dev"
+#endif
 
 // Interface de vck : meme base visuelle que ravenn 1.8 (fer forge, acier, glace, corbeau)
 namespace ui
 {
+    // Ecosysteme hub : police, taille et couleurs modifiables en direct
+    inline juce::String fontFamily;   // vide = police systeme
+    inline float fontScale = 1.f;
     inline juce::Font font (float h, bool bold = false, float kerning = 0.f)
     {
-        return juce::Font (juce::FontOptions (juce::jmax (6.f, h), bold ? juce::Font::bold : juce::Font::plain)
-                               .withKerningFactor (kerning));
+        const auto size = juce::jmax (6.f, h * fontScale);
+        const int style = bold ? juce::Font::bold : juce::Font::plain;
+        auto opts = fontFamily.isEmpty() ? juce::FontOptions (size, style) : juce::FontOptions (fontFamily, size, style);
+        return juce::Font (opts.withKerningFactor (kerning));
     }
-    const juce::Colour bg      { 0xff030406 };
-    const juce::Colour panel   { 0xff07090d };
-    const juce::Colour edge    { 0xff1d2733 };
-    const juce::Colour track   { 0xff121821 };
-    const juce::Colour text    { 0xffe9eef3 };
-    const juce::Colour dim     { 0xff738191 };
-    const juce::Colour violet  { 0xff3d7bff };
-    const juce::Colour cyan    { 0xff9ccfff };
-    const juce::Colour pink    { 0xff6f93c4 };
-    const juce::Colour red     { 0xfff4f7fb };
-    const juce::Colour amber   { 0xffc9d6e3 };
-    const juce::Colour green   { 0xff5fb4ff };
-    const juce::Colour blue    { 0xff2f5fd0 };
+   #define VCK_COLOURS(X) \
+    X (bg,     0xff030406, "Fond",               "Fond") \
+    X (panel,  0xff07090d, "Panneaux",           "Fond") \
+    X (edge,   0xff1d2733, "Bords",              "Fond") \
+    X (track,  0xff121821, "Pistes des potards", "Fond") \
+    X (text,   0xffe9eef3, "Texte",              "Texte") \
+    X (dim,    0xff738191, "Texte secondaire",   "Texte") \
+    X (violet, 0xff3d7bff, "Accent principal",   "Accents") \
+    X (cyan,   0xff9ccfff, "Glace",              "Accents") \
+    X (pink,   0xff6f93c4, "Acier",              "Accents") \
+    X (red,    0xfff4f7fb, "Blanc os",           "Accents") \
+    X (amber,  0xffc9d6e3, "Argent",             "Accents") \
+    X (green,  0xff5fb4ff, "Bleu clair",         "Accents") \
+    X (blue,   0xff2f5fd0, "Bleu nuit",          "Accents")
+   #define VCK_DECLARE_COLOUR(n, argb, label, group) inline juce::Colour n { (juce::uint32) argb };
+    VCK_COLOURS (VCK_DECLARE_COLOUR)
+   #undef VCK_DECLARE_COLOUR
     juce::Image blurred (const juce::Image& src, int w, int h, int smallSize = 40);
 }
 
@@ -31,6 +47,7 @@ class VckLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
     VckLookAndFeel();
+    void refreshColours(); // apres un changement de skin
     void drawRotarySlider (juce::Graphics&, int x, int y, int w, int h, float pos,
                            float startAngle, float endAngle, juce::Slider&) override;
     void drawLinearSlider (juce::Graphics&, int x, int y, int w, int h, float pos, float minPos, float maxPos,
@@ -201,11 +218,13 @@ private:
     void showMessage (const juce::String& m);
     void buildBackground (float pxScale);
     void place (juce::Component& c, int page);
+    void setupSkin();
 
     struct Panel { juce::String title; juce::Colour colour; juce::Rectangle<int> area; int page; };
 
     VckProcessor& proc;
     VckLookAndFeel lnf;
+    eco::Skin skin { "vck", "vck", VCK_SKIN_VERSION }; // Ecosysteme hub : look + disposition
     juce::TooltipWindow tooltips { this, 500 };
 
     // VOCODER

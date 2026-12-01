@@ -8,7 +8,9 @@
 using namespace uidraw;
 
 //==============================================================================
-VckLookAndFeel::VckLookAndFeel()
+VckLookAndFeel::VckLookAndFeel() { refreshColours(); }
+
+void VckLookAndFeel::refreshColours()
 {
     using namespace juce;
     setColour (ResizableWindow::backgroundColourId, ui::bg);
@@ -243,6 +245,8 @@ NeonKnob::NeonKnob (juce::AudioProcessorValueTreeState& s, const juce::String& i
                     juce::Colour c, const juce::String& tip)
     : title (t)
 {
+    setComponentID (id);
+    setName (t);
     slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     slider.setColour (juce::Slider::rotarySliderFillColourId, c);
@@ -270,6 +274,8 @@ void NeonKnob::paint (juce::Graphics& g)
 
 ValueBox::ValueBox (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& tip)
 {
+    setComponentID (id);
+    if (auto* prm = s.getParameter (id)) setName (prm->getName (40));
     slider.setSliderStyle (juce::Slider::LinearBar);
     slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     slider.setColour (juce::Slider::rotarySliderFillColourId, ui::pink);
@@ -286,6 +292,8 @@ ValueBox::ValueBox (juce::AudioProcessorValueTreeState& s, const juce::String& i
 Segmented::Segmented (juce::AudioProcessorValueTreeState& s, const juce::String& id, juce::Colour c,
                       const juce::String& tip, juce::StringArray labels)
 {
+    setComponentID (id);
+    if (auto* p = s.getParameter (id)) setName (p->getName (40));
     auto* prm = dynamic_cast<juce::AudioParameterChoice*> (s.getParameter (id));
     jassert (prm != nullptr);
     if (labels.isEmpty()) labels = prm->choices;
@@ -318,6 +326,8 @@ void Segmented::resized()
 Pill::Pill (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& text,
             juce::Colour c, const juce::String& tip)
 {
+    setComponentID (id);
+    setName (text);
     button.setButtonText (text);
     button.setClickingTogglesState (true);
     button.setColour (juce::TextButton::buttonOnColourId, c);
@@ -328,6 +338,8 @@ Pill::Pill (juce::AudioProcessorValueTreeState& s, const juce::String& id, const
 
 ChoiceBox::ChoiceBox (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& tip)
 {
+    setComponentID (id);
+    if (auto* prm = s.getParameter (id)) setName (prm->getName (40));
     if (auto* prm = dynamic_cast<juce::AudioParameterChoice*> (s.getParameter (id)))
         box.addItemList (prm->choices, 1);
     box.setTooltip (tip);

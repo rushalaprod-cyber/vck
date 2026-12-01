@@ -28,6 +28,8 @@ endif()
 
 # Effet audio qui recoit du MIDI (la voix entre, les notes MIDI jouent la porteuse).
 # AU : "music effect" (aumf) pour accepter le MIDI dans Logic / Ableton.
+juce_add_module(external/eco_skin) # Ecosysteme hub (look + disposition), copie de rushalaprod-cyber/ecosysteme
+
 juce_add_plugin(vck
     COMPANY_NAME "vck"
     BUNDLE_ID "com.vck.vck"
@@ -69,6 +71,7 @@ target_link_libraries(vck
         vckAssets
         juce::juce_audio_utils
         juce::juce_dsp
+        eco_skin
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
@@ -88,6 +91,6 @@ if(VCK_TESTS)
     endif()
     target_link_libraries(vckTest PRIVATE
         vckAssets
-        juce::juce_audio_utils juce::juce_dsp
+        juce::juce_audio_utils juce::juce_dsp eco_skin
         juce::juce_recommended_config_flags)
 endif()

@@ -197,7 +197,16 @@ VckProcessor::VckProcessor()
     for (auto& a : uiInNotes) a = 0u;
     for (auto& a : uiPitchIn) a = -1.f;
     for (auto& a : uiPitchOut) a = -1.f;
+    bypassParam = dynamic_cast<AudioParameterBool*> (apvts.getParameter ("bypass"));
     startTimerHz (30);
+}
+
+VckProcessor::~VckProcessor()
+{
+    stopTimer();
+    delete clipActive;
+    delete clipPending.exchange (nullptr);
+    delete clipRetired.exchange (nullptr);
 }
 
 bool VckProcessor::isBusesLayoutSupported (const BusesLayout& l) const
@@ -233,16 +242,20 @@ void VckProcessor::prepareToPlay (double sampleRate, int)
     for (auto& s : highCut) s.reset();
     lowCutSet = highCutSet = -1.f;
     player.reset();
-    clipMidi.ensureSize (4096);
-    pending.clear(); pending.reserve (8192);
+    clipEvents.clear();
+    pendHead = pendCount = 0;
     for (auto* d : { &dlyL, &dlyR, &dlyScL, &dlyScR }) d->prepare ((int) (0.06 * fs));
+    // limiteur : memoire pour l'anticipation maximale (HQ), une fois pour toutes
+    limiter.prepare (fs, (int) std::round (0.0015 * fs) + 2);
+    latFade = LatFade::none; latFadePos = 0; latFadeLen = jmax (16, (int) std::round (0.003 * fs));
     robotS.init (P.robot->load(), 30.f, f); voiceS.init (P.voice->load(), 30.f, f);
     outS.init (vck::dbToGain (P.output->load()), 30.f, f); bypassS.init (P.bypass->load() > 0.5f ? 1.f : 0.f, 20.f, f);
     widthS.init (P.width->load(), 40.f, f); driveS.init (P.drive->load(), 40.f, f); inS.init (vck::dbToGain (P.inGain->load()), 30.f, f);
     ctrlCount = 0; freeBeat = 0.0; heldIn.fill (false); heldCount = 0; sampleClock = 0; lastNoteTime = -100.0;
     lastSource = -1;
-    latencyInit = false;
+    lookD = limLA = 0;
     applyLatencyMode (P.noLatency->load() > 0.5f);
+    setLatencySamples (latencyTarget.load());   // prepareToPlay : l'hote attend la latence ici
     updateParams();
 }
 
@@ -250,15 +263,42 @@ void VckProcessor::applyLatencyMode (bool noLat)
 {
     // HQ : 16 ms d'anticipation (la hauteur est connue avant que la voix n'arrive)
     //      + 1,5 ms d'anticipation du limiteur. NO LATENCY : zero.
-    lookD = noLat ? 0 : (int) std::round (0.016 * fs);
-    limLA = noLat ? 0 : (int) std::round (0.0015 * fs);
-    limiter.prepare (fs, limLA);
-    for (auto* d : { &dlyL, &dlyR, &dlyScL, &dlyScR }) d->reset();
-    pending.clear();
+    // 1.2.1 : aucune allocation (le limiteur est prepare pour l'anticipation maximale),
+    // aucun appel a l'hote (setLatencySamples se fait sur le thread message, voir
+    // reportLatencyIfChanged), et la file MIDI est decalee au lieu d'etre videe
+    // (1.2.0 jetait les note-off en attente : notes bloquees possibles).
+    const int newLook = noLat ? 0 : (int) std::round (0.016 * fs);
+    const int newLA = noLat ? 0 : (int) std::round (0.0015 * fs);
+    const int64_t delta = (int64_t) (newLook - lookD);
+    for (int k = 0; k < pendCount; ++k) pending[(size_t) ((pendHead + k) % pendingCap)].due += delta;
+    lookD = newLook;
+    limLA = newLA;
+    limiter.setLookahead (limLA);
     latencyNoLat = noLat;
-    latencyInit = true;
-    setLatencySamples (lookD + limLA);
+    latencyTarget = lookD + limLA;
     uiLatencyMs = (float) (1000.0 * (lookD + limLA) / fs);
+}
+
+void VckProcessor::reportLatencyIfChanged()
+{
+    const int t = latencyTarget.load();
+    if (t != getLatencySamples()) setLatencySamples (t);
+}
+
+void VckProcessor::queueMidi (int64_t due, uint8_t status, uint8_t d1, uint8_t d2)
+{
+    if (pendCount >= pendingCap) { ++midiDropped; return; }
+    // insertion triee depuis la fin (les evenements arrivent presque toujours dans l'ordre)
+    int j = pendCount;
+    while (j > 0)
+    {
+        const auto& prevEv = pending[(size_t) ((pendHead + j - 1) % pendingCap)];
+        if (prevEv.due <= due) break;
+        pending[(size_t) ((pendHead + j) % pendingCap)] = prevEv;
+        --j;
+    }
+    pending[(size_t) ((pendHead + j) % pendingCap)] = { due, status, d1, d2 };
+    ++pendCount;
 }
 
 void VckProcessor::updateParams()
@@ -328,30 +368,32 @@ void VckProcessor::updateParams()
     reverb.set (P.revSize->load(), P.revDamp->load());
 }
 
-void VckProcessor::handleMidi (const MidiMessage& m)
+void VckProcessor::handleMidi (uint8_t status, uint8_t d1, uint8_t d2)
 {
-    if (m.isNoteOn())
+    const int type = status & 0xF0;
+    if (type == 0x90 && d2 > 0)
     {
-        const int n = m.getNoteNumber();
+        const int n = d1 & 127;
         if (! heldIn[(size_t) n]) ++heldCount;
         heldIn[(size_t) n] = true;
         lastNoteTime = (double) sampleClock / fs;
         if (synth.isAuto() && (int) P.source->load() == 0) synth.setAuto (false);   // une note arrive : le MIDI reprend la main
-        synth.noteOn (n, m.getFloatVelocity());
+        synth.noteOn (n, (float) d2 / 127.f);
     }
-    else if (m.isNoteOff())
+    else if (type == 0x80 || type == 0x90)
     {
-        const int n = m.getNoteNumber();
+        const int n = d1 & 127;
         if (heldIn[(size_t) n]) --heldCount;
         heldIn[(size_t) n] = false;
         lastNoteTime = (double) sampleClock / fs;
         synth.noteOff (n);
     }
-    else if (m.isPitchWheel())
+    else if (type == 0xE0)
     {
-        bendSemis = (float) (m.getPitchWheelValue() - 8192) / 8192.f * P.bendRange->load();
+        const int v = (d1 & 127) | ((d2 & 127) << 7);
+        bendSemis = (float) (v - 8192) / 8192.f * P.bendRange->load();
     }
-    else if (m.isAllNotesOff() || m.isAllSoundOff())
+    else if (type == 0xB0 && (d1 == 120 || d1 == 123))
     {
         heldIn.fill (false); heldCount = 0;
         synth.allNotesOff();
@@ -427,9 +469,11 @@ void VckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     }
     uiScConnected = scL != nullptr;
 
+    // NO LATENCY change : fondu de sortie (3 ms), bascule au silence, fondu d'entree
     const bool noLat = P.noLatency->load() > 0.5f;
-    if (! latencyInit || noLat != latencyNoLat) applyLatencyMode (noLat);
+    if (noLat != latencyNoLat && latFade == LatFade::none) { latFade = LatFade::out; latFadePos = 0; }
     updateParams();
+    vocoder.beginBlock (n);
     const int source = (int) P.source->load();
     if (source != lastSource) { synth.allNotesOff(); lastSource = source; }
 
@@ -448,15 +492,16 @@ void VckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     const double rate = rates[jlimit (0, 2, (int) P.rate->load())];
     const bool useHostClock = syncHost && hasPpq;
     uiBpm = (float) bpm; uiHostSync = useHostClock; uiHostPlaying = hostPlaying;
-    clipMidi.clear();
-    if (restartFree.exchange (false)) { freeBeat = 0.0; player.stopAll (clipMidi); }
+    clipEvents.clear();
+    adoptClip();
+    if (restartFree.exchange (false)) { freeBeat = 0.0; player.stopAll (clipEvents); }
 
-    // ---- clip MIDI
-    clipActive = false;
+    // ---- clip MIDI (copie propre au thread audio : ni verrou, ni allocation)
+    clipPlaying = false;
     {
         const bool want = P.clipOn->load() > 0.5f && source == 0;
-        const SpinLock::ScopedTryLockType lock (clipLock);
-        if (lock.isLocked() && want && ! clip.empty())
+        const vck::Clip* c = clipActive;
+        if (want && c != nullptr && ! c->empty())
         {
             const bool playing = useHostClock ? hostPlaying : true;
             const double beat = useHostClock ? ppq * rate : freeBeat;
@@ -464,28 +509,32 @@ void VckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
             const bool loop = P.loop->load() > 0.5f;
             if (playing)
             {
-                player.process (clip, beat, bps, n, (int) P.transpose->load(), loop, clipMidi, P.clipGate->load());
-                playBeat = (float) (loop ? std::fmod (std::max (0.0, beat), clip.lengthBeats) : beat);
-                clipActive = loop || beat < clip.lengthBeats;
+                player.process (*c, beat, bps, n, (int) P.transpose->load(), loop, clipEvents, P.clipGate->load());
+                playBeat = (float) (loop ? std::fmod (std::max (0.0, beat), c->lengthBeats) : beat);
+                clipPlaying = loop || beat < c->lengthBeats;
             }
             else
             {
-                if (wasPlaying) player.stopAll (clipMidi);
-                playBeat = useHostClock ? (float) std::fmod (std::max (0.0, ppq * rate), clip.lengthBeats) : -1.f;
+                if (wasPlaying) player.stopAll (clipEvents);
+                playBeat = useHostClock ? (float) std::fmod (std::max (0.0, ppq * rate), c->lengthBeats) : -1.f;
             }
             wasPlaying = playing;
         }
-        else if (lock.isLocked() && wasPlaying) { player.stopAll (clipMidi); wasPlaying = false; playBeat = -1.f; }
+        else if (wasPlaying) { player.stopAll (clipEvents); wasPlaying = false; playBeat = -1.f; }
     }
     freeBeat += (double) n * bpm / 60.0 / fs * rate;
-    if (source == 0) clipMidi.addEvents (midi, 0, n, 0);
+    // tout le MIDI est retarde de l'anticipation (aligne sur la voix retardee) : clip puis clavier
+    for (const auto& e : clipEvents) queueMidi (sampleClock + e.pos + lookD, e.status, e.d1, e.d2);
+    if (source == 0)
+        for (const auto meta : midi)
+        {
+            if (meta.numBytes < 1 || meta.numBytes > 3) continue;     // sysex, meta : ignores (comme avant)
+            const uint8_t st = meta.data[0], d1 = meta.numBytes > 1 ? meta.data[1] : 0, d2 = meta.numBytes > 2 ? meta.data[2] : 0;
+            const int type = st & 0xF0;
+            if (type == 0x80 || type == 0x90 || type == 0xE0 || (type == 0xB0 && (d1 == 120 || d1 == 123)))
+                queueMidi (sampleClock + jlimit (0, n - 1, meta.samplePosition) + lookD, st, d1, d2);
+        }
     midi.clear();
-    // tout le MIDI est retarde de l'anticipation (aligne sur la voix retardee)
-    for (const auto meta : clipMidi)
-    {
-        Pending ev { sampleClock + meta.samplePosition + lookD, meta.getMessage() };
-        pending.insert (std::upper_bound (pending.begin(), pending.end(), ev, [] (const Pending& a, const Pending& b) { return a.due < b.due; }), ev);
-    }
     // ecoute des notes ecrites dans le piano roll (synthe a part, directement en sortie)
     {
         int s1, n1, s2, n2;
@@ -506,7 +555,7 @@ void VckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
 
     // ---- MIDI sans notes : vck suit la voix (jamais de silence)
     const double now = (double) sampleClock / fs;
-    const bool midiIdle = heldCount == 0 && ! clipActive && (now - lastNoteTime) > 0.8;
+    const bool midiIdle = heldCount == 0 && ! clipPlaying && (now - lastNoteTime) > 0.8;
     const bool autoNow = source == 1 || (source == 0 && midiIdle);
     if (autoNow != synth.isAuto()) synth.setAuto (autoNow);
     uiAutoActive = autoNow;
@@ -517,7 +566,7 @@ void VckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     const float* iR = nch > 1 ? main.getReadPointer (1) : iL;
 
     robotS.t = P.robot->load(); voiceS.t = P.voice->load(); outS.t = vck::dbToGain (P.output->load());
-    bypassS.t = P.bypass->load() > 0.5f ? 1.f : 0.f; widthS.t = P.width->load(); driveS.t = P.drive->load();
+    bypassS.t = (P.bypass->load() > 0.5f || forceBypass) ? 1.f : 0.f; widthS.t = P.width->load(); driveS.t = P.drive->load();
     inS.t = vck::dbToGain (P.inGain->load());
 
     static constexpr float divBeats[7] = { 0.25f, 0.5f, 0.75f, 1.f, 1.5f, 2.f, 1.f / 3.f };
@@ -533,12 +582,32 @@ void VckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
     if (hc != highCutSet) { highCutSet = hc; for (auto& s : highCut) s.set (std::min (hc, 0.45f * (float) fs), 0.707f, (float) fs); }
     const bool useLC = lc > 21.f, useHC = hc < 19900.f;
 
-    size_t pIdx = 0;
     float inPeak = 0.f, outPeak = 0.f;
     for (int i = 0; i < n; ++i)
     {
+        // bascule NO LATENCY au silence (fin du fondu de sortie)
+        float latGain = 1.f;
+        if (latFade != LatFade::none)
+        {
+            if (latFade == LatFade::out && latFadePos >= latFadeLen)
+            {
+                const bool want = P.noLatency->load() > 0.5f;
+                if (want != latencyNoLat) applyLatencyMode (want);
+                latFade = LatFade::in; latFadePos = 0;
+            }
+            const float x = (float) latFadePos / (float) latFadeLen;
+            latGain = latFade == LatFade::out ? 1.f - x : x;
+            latGain = latGain * latGain * (3.f - 2.f * latGain);
+            if (++latFadePos > latFadeLen && latFade == LatFade::in) latFade = LatFade::none;
+        }
+
         const int64_t t = sampleClock + i;
-        while (pIdx < pending.size() && pending[pIdx].due <= t) handleMidi (pending[pIdx++].msg);
+        while (pendCount > 0 && pending[(size_t) pendHead].due <= t)
+        {
+            const auto& e = pending[(size_t) pendHead];
+            handleMidi (e.status, e.d1, e.d2);
+            pendHead = (pendHead + 1) % pendingCap; --pendCount;
+        }
 
         const float ing = inS.next();
         const float rawL = iL[i], rawR = iR[i];
@@ -547,10 +616,11 @@ void VckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
         voiceLev = std::max (std::abs (voiceNow), voiceLev * 0.9995f);
 
         // retard d'anticipation (HQ)
+        // (lignes toujours alimentees : un passage NO LATENCY -> HQ lit tout de suite un passe valide)
+        dlyL.push (rawL); dlyR.push (rawR);
         float xL = rawL, xR = rawR, byL = rawL, byR = rawR;
         if (lookD > 0 || limLA > 0)
         {
-            dlyL.push (rawL); dlyR.push (rawR);
             xL = dlyL.readInt (lookD); xR = dlyR.readInt (lookD);
             byL = dlyL.readInt (lookD + limLA); byR = dlyR.readInt (lookD + limLA);
         }
@@ -568,7 +638,8 @@ void VckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
             if (scL != nullptr)
             {
                 cL = scL[i]; cR = scR[i];
-                if (lookD > 0) { dlyScL.push (cL); dlyScR.push (cR); cL = dlyScL.readInt (lookD); cR = dlyScR.readInt (lookD); }
+                dlyScL.push (cL); dlyScR.push (cR);
+                if (lookD > 0) { cL = dlyScL.readInt (lookD); cR = dlyScR.readInt (lookD); }
             }
             const float a = std::abs (0.5f * (cL + cR));
             scLevel = a + (a > scLevel ? 0.995f : 0.9997f) * (scLevel - a);
@@ -616,13 +687,11 @@ void VckProcessor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& midi)
         limiter.process (wL, wR);
 
         const float byp = bypassS.next();
-        const float yL = wL + (byL - wL) * byp, yR = wR + (byR - wR) * byp;
+        const float yL = (wL + (byL - wL) * byp) * latGain, yR = (wR + (byR - wR) * byp) * latGain;
         outPeak = std::max (outPeak, std::max (std::abs (yL), std::abs (yR)));
         if (oR != nullptr) { oL[i] = yL; oR[i] = yR; }
         else oL[i] = 0.5f * (yL + yR);
     }
-    // evenements restants (dus dans ce bloc mais pas encore lus) puis menage de la file
-    pending.erase (pending.begin(), pending.begin() + (std::ptrdiff_t) pIdx);
     for (int k = 0; k < 128; ++k)
         if (previewLeft[(size_t) k] > 0 && (previewLeft[(size_t) k] -= n) <= 0) { previewLeft[(size_t) k] = 0; previewSynth.noteOff (k); }
     sampleClock += n;
@@ -699,14 +768,49 @@ bool VckProcessor::loadMidi (const File& f, String& error)
     vck::Clip c;
     if (! vck::Clip::load (f, c, error)) return false;
     pushClipUndo();
-    { const SpinLock::ScopedLockType l (clipLock); clip = std::move (c); }
+    { const ScopedLock l (clipEditLock); clip = std::move (c); }
+    publishClip();
     ++clipVersion;
     return true;
 }
 
+void VckProcessor::publishClip()
+{
+    freeRetiredClips();
+    vck::Clip* c = nullptr;
+    { const ScopedLock l (clipEditLock); c = new vck::Clip (clip); }
+    delete clipPending.exchange (c, std::memory_order_acq_rel);   // jamais adopte : on peut le liberer
+}
+
+void VckProcessor::adoptClip()
+{
+    // l'ancien clip doit d'abord etre libere par le thread message (sinon on attend un bloc)
+    if (clipRetired.load (std::memory_order_acquire) != nullptr) return;
+    if (auto* c = clipPending.exchange (nullptr, std::memory_order_acq_rel))
+    {
+        clipRetired.store (clipActive, std::memory_order_release);
+        clipActive = c;
+    }
+}
+
+void VckProcessor::freeRetiredClips()
+{
+    delete clipRetired.exchange (nullptr, std::memory_order_acq_rel);
+}
+
+void VckProcessor::processBlockBypassed (AudioBuffer<float>& buffer, MidiBuffer& midi)
+{
+    // hote sans parametre de bypass (AU / autonome / autres) : meme chemin que BYPASS,
+    // donc sortie alignee sur la latence annoncee et sans clic
+    forceBypass = true;
+    processBlock (buffer, midi);
+    forceBypass = false;
+}
+
 void VckProcessor::setClip (const vck::Clip& c)
 {
-    { const SpinLock::ScopedLockType l (clipLock); clip = c; }
+    { const ScopedLock l (clipEditLock); clip = c; clip.limitNotes(); }
+    publishClip();
     ++clipVersion;
 }
 
@@ -748,6 +852,9 @@ void VckProcessor::previewNote (int note, float vel)
 // (retard, desaccord et panoramique gardent leur rapport ; le gain suit en dB)
 void VckProcessor::timerCallback()
 {
+    reportLatencyIfChanged();
+    freeRetiredClips();
+
     static const char* kinds[4] = { "dblDelay", "dblDetune", "dblPan", "dblGain" };
     std::array<std::array<float, 4>, 4> cur {};
     for (int t = 0; t < 4; ++t)
@@ -786,7 +893,8 @@ void VckProcessor::timerCallback()
 void VckProcessor::clearMidi()
 {
     pushClipUndo();
-    { const SpinLock::ScopedLockType l (clipLock); clip = vck::Clip(); }
+    { const ScopedLock l (clipEditLock); clip = vck::Clip(); }
+    publishClip();
     ++clipVersion;
 }
 
@@ -800,6 +908,17 @@ void VckProcessor::getStateInformation (MemoryBlock& dest)
     cx->setAttribute ("name", c.name);
     cx->setAttribute ("len", c.lengthBeats);
     cx->setAttribute ("notes", c.serialise());
+    // slots A / B / C / D (le slot courant est l'etat principal) et taille de l'interface
+    auto* sx = xml->createNewChildElement ("SLOTS");
+    sx->setAttribute ("current", abSlot);
+    for (int i = 0; i < 4; ++i)
+        if (i != abSlot && abState[(size_t) i].isValid())
+        {
+            auto* e = sx->createNewChildElement ("SLOT");
+            e->setAttribute ("index", i);
+            if (auto sxml = abState[(size_t) i].createXml()) e->addChildElement (sxml.release());
+        }
+    if (editorWidth.load() > 0) xml->setAttribute ("uiWidth", editorWidth.load());
     copyXmlToBinary (*xml, dest);
 }
 
@@ -811,9 +930,30 @@ void VckProcessor::setStateInformation (const void* data, int size)
     {
         vck::Clip c;
         c.deserialise (cx->getStringAttribute ("notes"), cx->getDoubleAttribute ("len"), cx->getStringAttribute ("name"));
-        { const SpinLock::ScopedLockType l (clipLock); clip = std::move (c); }
+        { const ScopedLock l (clipEditLock); clip = std::move (c); }
+        publishClip();
         ++clipVersion;
         xml->removeChildElement (cx, true);
+    }
+    // slots A / B / C / D et taille de l'interface (1.2.1)
+    std::array<ValueTree, 4> slots;
+    int slotSel = 0;
+    if (auto* sx = xml->getChildByName ("SLOTS"))
+    {
+        slotSel = jlimit (0, 3, sx->getIntAttribute ("current", 0));
+        for (auto* e : sx->getChildWithTagNameIterator ("SLOT"))
+        {
+            const int i = e->getIntAttribute ("index", -1);
+            if (i >= 0 && i < 4)
+                if (auto* st = e->getChildElement (0))
+                    if (st->hasTagName (apvts.state.getType())) slots[(size_t) i] = ValueTree::fromXml (*st);
+        }
+        xml->removeChildElement (sx, true);
+    }
+    {
+        const int w = xml->getIntAttribute ("uiWidth", 0);
+        editorWidth = w;
+        xml->removeAttribute ("uiWidth");
     }
     if (xml->hasTagName (apvts.state.getType()))
     {
@@ -821,6 +961,9 @@ void VckProcessor::setStateInformation (const void* data, int size)
         const auto name = apvts.state.getProperty ("preset").toString();
         presets.setCurrentName (name.isNotEmpty() ? name : String ("Init"));
         undo.clearUndoHistory();
+        abState = slots;
+        abSlot = slotSel;
+        abState[(size_t) abSlot] = {};
     }
 }
 

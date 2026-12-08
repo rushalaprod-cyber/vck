@@ -3,18 +3,23 @@
 #include "Dsp.h"
 #include "MidiClip.h"
 #include "Presets.h"
+#include <array>
+#include <atomic>
 
 class VckProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     VckProcessor();
-    ~VckProcessor() override = default;
+    ~VckProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout&) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     using AudioProcessor::processBlock;
+    // le BYPASS de l'hote pilote le parametre bypass de vck (fondu, aligne sur la latence)
+    juce::AudioProcessorParameter* getBypassParameter() const override { return bypassParam; }
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
@@ -58,7 +63,14 @@ public:
     bool canClipRedo() const { return ! clipRedoStack.empty(); }
     void previewNote (int note, float vel);    // ecoute d'une note pendant l'ecriture
     double beatSeconds() const { return 60.0 / std::max (1.f, uiBpm.load()); }
-    vck::Clip getClipCopy() const { const juce::SpinLock::ScopedLockType l (clipLock); return clip; }
+    // copie du clip cote message (jamais lue par le thread audio, qui a sa propre copie)
+    vck::Clip getClipCopy() const { const juce::ScopedLock l (clipEditLock); return clip; }
+
+    // ---- latence : le thread audio change de mode (avec un fondu), le thread message
+    // previent l'hote. Appele par la minuterie ; public pour le test hors DAW.
+    void reportLatencyIfChanged();
+    // ---- taille de l'interface, sauvee avec le projet (0 = taille par defaut)
+    std::atomic<int> editorWidth { 0 };
     std::atomic<int> clipVersion { 0 };
     std::atomic<float> playBeat { -1.f };
     std::atomic<bool> restartFree { false };
@@ -77,7 +89,10 @@ public:
     std::atomic<int> uiPitchWrite { 0 };
 
 private:
-    void timerCallback() override;    // LINK du doubleur
+    void timerCallback() override;    // LINK du doubleur, latence, liberation des anciens clips
+    void publishClip();               // thread message : envoie une copie du clip au thread audio
+    void adoptClip();                 // thread audio : prend le dernier clip publie (sans allocation)
+    void freeRetiredClips();          // thread message : libere les clips que l'audio a rendus
     std::array<std::array<float, 4>, 4> linkLast {};
     bool linkPrimed = false;
     std::vector<vck::Clip> clipUndoStack, clipRedoStack;
@@ -86,8 +101,9 @@ private:
     vck::CarrierSynth previewSynth;
     std::array<int, 128> previewLeft {};
     void updateParams();
-    void handleMidi (const juce::MidiMessage& m);
-    void applyLatencyMode (bool noLatency);
+    void handleMidi (uint8_t status, uint8_t d1, uint8_t d2);
+    void applyLatencyMode (bool noLatency);   // sans allocation
+    void queueMidi (int64_t due, uint8_t status, uint8_t d1, uint8_t d2);
     void autoTargets (float voiceLevel);
 
     vck::Vocoder vocoder;
@@ -103,17 +119,35 @@ private:
     std::array<vck::AdaaTanh, 2> drive;
     std::array<vck::Svf, 2> lowCut, highCut;
     vck::ClipPlayer player;
+    vck::ClipPlayer::Out clipEvents;
+
+    // clip : la copie d'edition (thread message) et la copie jouee (thread audio).
+    // L'editeur publie un clip neuf par pointeur atomique ; l'audio l'adopte en debut de bloc
+    // et rend l'ancien, libere ensuite par le thread message (jamais d'allocation ni de
+    // liberation sur le thread audio, jamais de verrou partage avec lui).
     vck::Clip clip;
-    juce::SpinLock clipLock;
-    juce::MidiBuffer clipMidi;
+    juce::CriticalSection clipEditLock;
+    std::atomic<vck::Clip*> clipPending { nullptr }, clipRetired { nullptr };
+    vck::Clip* clipActive = nullptr;   // thread audio uniquement
 
     // retard d'anticipation (mode HQ) : voix, sec, sidechain et MIDI decales ensemble
     vck::DelayLine dlyL, dlyR, dlyScL, dlyScR;
-    struct Pending { int64_t due; juce::MidiMessage msg; };
-    std::vector<Pending> pending;
+    // file MIDI : taille fixe, evenements courts (POD), triee par date d'echeance
+    struct Pending { int64_t due; uint8_t status, d1, d2; };
+    static constexpr int pendingCap = 8192;
+    std::array<Pending, pendingCap> pending {};
+    int pendHead = 0, pendCount = 0;
+    std::atomic<int> midiDropped { 0 };
     int64_t sampleClock = 0;
     int lookD = 0, limLA = 0;
-    bool latencyNoLat = false, latencyInit = false;
+    bool latencyNoLat = false;
+    // changement NO LATENCY : fondu de sortie, bascule au silence, fondu d'entree
+    enum class LatFade { none, out, in };
+    LatFade latFade = LatFade::none;
+    int latFadePos = 0, latFadeLen = 144;
+    std::atomic<int> latencyTarget { 0 };
+    bool forceBypass = false;
+    juce::AudioParameterBool* bypassParam = nullptr;
 
     std::array<bool, 128> heldIn {};
     int heldCount = 0;
@@ -122,12 +156,12 @@ private:
     float scLevel = 0.f, scPeak = 1e-3f, voiceLev = 0.f;
     vck::Smooth robotS, voiceS, outS, bypassS, widthS, driveS, inS;
     float lowCutSet = -1.f, highCutSet = -1.f;
-    bool wasPlaying = false, clipActive = false;
+    bool wasPlaying = false, clipPlaying = false;
     int lastSource = -1;
     float autoHold = 0.f, lastAutoNote = -1.f, autoNotes[5] {};
 
     int abSlot = 0;
-    std::array<juce::ValueTree, 4> abState;
+    std::array<juce::ValueTree, 4> abState;   // sauvegardes avec le projet depuis 1.2.1
 
     std::atomic<float>* p (const char* id) { return apvts.getRawParameterValue (id); }
     struct Ptrs

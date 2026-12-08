@@ -559,32 +559,78 @@ struct Bank
                        ce[MB] {}, ceA[MB] {}, ceR[MB] {}, g[MB] {}, gStep[MB] {}, pL[MB] {}, pR[MB] {}, fc[MB] {}, tilt[MB] {};
     float spacing = 1.f;
 
+    // Conception complete et immediate (prepareToPlay / premier reglage)
     void design (int bands, float lo, float hi, float sharp, float fs, bool resetState)
     {
-        n = std::clamp (bands, 4, MB);
+        lastFs = fs;
+        plan (bands, lo, hi, sharp, fs);
+        designBands (0, st.n, fs);
+        commit (resetState);
+    }
+
+    //--------------------------------------------------------------------------
+    // 1.2.1 : conception par lots. Les coefficients sont calcules quelques bandes a la fois
+    // dans une zone de preparation (sans toucher au filtre qui tourne), puis recopies d'un
+    // coup quand tout est pret : plus de pic de CPU quand on tourne SHARP / LOW / HIGH,
+    // et le banc ne passe jamais par un etat a moitie recalcule.
+    struct Staging
+    {
+        int n = 0; float lo = 80.f, r = 1.f, eff = 1.f, spacing = 1.f;
+        alignas (32) float fc[MB] {}, gA[MB] {}, gS[MB] {}, ceA[MB] {}, ceR[MB] {};
+        float mf[4][MB] {}, mq[4][MB] {}, cf[3][MB] {}, cq[3][MB] {};
+    } st;
+
+    void plan (int bands, float lo, float hi, float sharp, float fs)
+    {
+        st.n = std::clamp (bands, 4, MB);
         hi = std::min (hi, 0.42f * fs);
         lo = std::clamp (lo, 30.f, hi * 0.25f);
-        const float r = std::pow (hi / lo, 1.f / (float) (n - 1));
-        const float eff = std::log2 (r) * (1.3f - 0.5f * sharp);
-        spacing = std::log2 (r) * 12.f;
+        st.lo = lo;
+        st.r = std::pow (hi / lo, 1.f / (float) (st.n - 1));
+        st.eff = std::log2 (st.r) * (1.3f - 0.5f * sharp);
+        st.spacing = std::log2 (st.r) * 12.f;
+    }
+    void designBands (int i0, int i1, float fs)
+    {
         float f4[4], q4[4], f3[3], q3[3];
+        for (int i = std::max (0, i0); i < std::min (i1, st.n); ++i)
+        {
+            st.fc[i] = st.lo * std::pow (st.r, (float) i);
+            st.gA[i] = butterworthBandpass (st.fc[i], st.eff, 4, fs, f4, q4);
+            st.gS[i] = butterworthBandpass (st.fc[i], st.eff, 3, fs, f3, q3);
+            for (int s = 0; s < 4; ++s) { st.mf[s][i] = f4[s]; st.mq[s][i] = q4[s]; }
+            for (int s = 0; s < 3; ++s) { st.cf[s][i] = f3[s]; st.cq[s][i] = q3[s]; }
+            // l'enveloppe instantanee de la porteuse relache sur quelques periodes
+            st.ceA[i] = std::exp (-1.f / (0.0005f * fs));
+            st.ceR[i] = std::exp (-1.f / (std::max (0.006f, 3.f / st.fc[i]) * fs));
+        }
+    }
+    void commit (bool resetState, float fs = 0.f)
+    {
+        n = st.n;
+        spacing = st.spacing;
         for (int i = 0; i < n; ++i)
         {
-            fc[i] = lo * std::pow (r, (float) i);
-            gA[i] = butterworthBandpass (fc[i], eff, 4, fs, f4, q4);
-            gS[i] = butterworthBandpass (fc[i], eff, 3, fs, f3, q3);
-            for (int s = 0; s < 4; ++s) m[s].set (i, f4[s], q4[s], fs);
-            for (int s = 0; s < 3; ++s) { cl[s].set (i, f3[s], q3[s], fs); cr[s].set (i, f3[s], q3[s], fs); }
-            // l'enveloppe instantanee de la porteuse relache sur quelques periodes
-            ceA[i] = std::exp (-1.f / (0.0005f * fs));
-            ceR[i] = std::exp (-1.f / (std::max (0.006f, 3.f / fc[i]) * fs));
+            fc[i] = st.fc[i]; gA[i] = st.gA[i]; gS[i] = st.gS[i]; ceA[i] = st.ceA[i]; ceR[i] = st.ceR[i];
         }
+        commitStages (fs > 0.f ? fs : lastFs);
         if (resetState)
         {
-            for (auto* st : { &m[0], &m[1], &m[2], &m[3], &cl[0], &cl[1], &cl[2], &cr[0], &cr[1], &cr[2] }) st->reset();
+            for (auto* s : { &m[0], &m[1], &m[2], &m[3], &cl[0], &cl[1], &cl[2], &cr[0], &cr[1], &cr[2] }) s->reset();
             for (int i = 0; i < MB; ++i) { e1[i] = e2[i] = modEnv[i] = ce[i] = g[i] = gStep[i] = 0.f; }
         }
     }
+    float lastFs = 48000.f;
+private:
+    void commitStages (float fs)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            for (int s = 0; s < 4; ++s) m[s].set (i, st.mf[s][i], st.mq[s][i], fs);
+            for (int s = 0; s < 3; ++s) { cl[s].set (i, st.cf[s][i], st.cq[s][i], fs); cr[s].set (i, st.cf[s][i], st.cq[s][i], fs); }
+        }
+    }
+public:
     void setEnv (float attMs, float relMs, float fs)
     {
         for (int i = 0; i < n; ++i)
@@ -693,35 +739,62 @@ public:
         carPeak = 1e-4f; autoGain = autoGainTarget = 1.f;
         built = false; cur = 0; xf = 1.f;
         holdLeft = 0;
+        job = {}; committed[0] = committed[1] = Target(); want = Target();
     }
 
     void setParams (const VocoderParams& p)
     {
         const bool first = ! built;
-        const bool countChanged = first || p.bands != prm.bands;
-        const bool shape = first || p.sharp != prm.sharp || p.lo != prm.lo || p.hi != prm.hi;
-        const bool env = shape || countChanged || p.attackMs != prm.attackMs || p.releaseMs != prm.releaseMs;
-        const bool spr = env || p.spread != prm.spread;
-        const bool tl = shape || countChanged || p.bright != prm.bright;
+        const bool env = first || p.attackMs != prm.attackMs || p.releaseMs != prm.releaseMs;
+        const bool spr = first || p.spread != prm.spread;
+        const bool tl = first || p.bright != prm.bright;
         prm = p;
-        if (countChanged)
+        want = { p.bands, p.lo, p.hi, p.sharp };
+        if (first)
         {
-            if (first) { banks[0].design (p.bands, p.lo, p.hi, p.sharp, fs, true); cur = 0; xf = 1.f; }
-            else
-            {
-                // nouveau nombre de bandes : on construit l'autre banc et on passe en fondu
-                prev = cur; cur = 1 - cur;
-                banks[cur].design (p.bands, p.lo, p.hi, p.sharp, fs, true);
-                xf = 0.f;
-            }
+            // premiere conception : complete et immediate (appelee depuis prepareToPlay)
+            banks[0].design (p.bands, p.lo, p.hi, p.sharp, fs, true);
+            committed[0] = want; cur = 0; xf = 1.f; job.active = false;
             built = true;
+            applyBankSettings (banks[0]);
+            return;
         }
-        else if (shape) banks[cur].design (p.bands, p.lo, p.hi, p.sharp, fs, false);   // coefficients seulement : pas de clic
+        // reglages legers (une exponentielle par bande) : appliques tout de suite
         auto& b = banks[cur];
         if (env) b.setEnv (p.attackMs, p.releaseMs, fs);
         if (spr) b.setSpread (p.spread);
         if (tl) b.setTilt (p.bright);
+        // forme du banc (bandes, SHARP, LOW, HIGH) : voir beginBlock()
     }
+
+    // A appeler une fois par bloc, avant process(). Fait avancer la conception du banc par
+    // lots (cout proportionnel a la taille du bloc), puis l'adopte d'un coup :
+    //  - meme nombre de bandes : nouveaux coefficients sur le banc actif, sans remise a zero ;
+    //  - nombre de bandes different : le second banc est construit puis fondu en 40 ms.
+    void beginBlock (int numSamples)
+    {
+        if (! built) return;
+        if (! job.active && want != committed[cur])
+        {
+            if (want.bands != committed[cur].bands)
+            {
+                if (xf >= 1.f) startJob (1 - cur, true);     // pas pendant un fondu en cours
+            }
+            else startJob (cur, false);
+        }
+        if (! job.active) return;
+        auto& b = banks[job.bank];
+        const int budget = std::clamp (numSamples / 6, 4, MB);
+        b.designBands (job.next, job.next + budget, fs);
+        job.next += budget;
+        if (job.next < b.st.n) return;
+        b.commit (job.reset, fs);
+        committed[job.bank] = job.t;
+        applyBankSettings (b);
+        if (job.reset) { prev = cur; cur = job.bank; xf = 0.f; }
+        job.active = false;
+    }
+    bool designPending() const { return job.active || want != committed[cur]; }
 
     inline void process (float voice, float carL, float carR, float carrierLevel, float& outL, float& outR)
     {
@@ -793,6 +866,25 @@ public:
     bool gateIsOpen() const { return gateOpen; }
 
 private:
+    struct Target
+    {
+        int bands = -1; float lo = 0.f, hi = 0.f, sharp = 0.f;
+        bool operator!= (const Target& o) const { return bands != o.bands || lo != o.lo || hi != o.hi || sharp != o.sharp; }
+    };
+    struct Job { bool active = false, reset = false; int bank = 0, next = 0; Target t; };
+    void startJob (int bank, bool reset)
+    {
+        job = { true, reset, bank, 0, want };
+        banks[bank].plan (want.bands, want.lo, want.hi, want.sharp, fs);
+    }
+    void applyBankSettings (Bank& b)
+    {
+        b.setEnv (prm.attackMs, prm.releaseMs, fs);
+        b.setSpread (prm.spread);
+        b.setTilt (prm.bright);
+    }
+    Target want, committed[2];
+    Job job;
     VocoderParams prm;
     Bank banks[2];
     int cur = 0, prev = 1, ctrlCount = 0, agCount = 0, holdLeft = 0;
@@ -837,6 +929,8 @@ public:
         mixS.init (0.f, 30.f, fs); dirS.init (1.f, 30.f, fs); widthS.init (1.f, 60.f, fs);
         fadeLen = (int) (0.008f * fs);
         corrLen = (int) (0.006f * fs);
+        spliceGap = (int) (0.0027f * fs);   // 128 echantillons a 48 kHz
+        spliceCool = 0;
     }
     void setParams (const DoublerParams& p) { prm = p; }
     void reset() { line.reset(); for (auto& v : vs) v.d = -1.f; }
@@ -854,6 +948,7 @@ public:
         const float norm = nv == 0 ? 0.f : 1.f / std::sqrt ((float) nv) * 1.25f;
         float oL = 0.f, oR = 0.f;
         const float rate = std::max (0.05f, prm.rate);
+        if (spliceCool > 0) --spliceCool;
         for (int i = 0; i < 4; ++i)
         {
             auto& v = vs[(size_t) i];
@@ -879,10 +974,13 @@ public:
             v.d += step;
             if (v.fading) v.dOld += step;
             const float W = std::clamp (0.4f * centre, 0.003f * fs, 0.012f * fs);
-            if (! v.fading)
+            // 1.2.1 : une seule recherche de raccord a la fois (les 4 voix ne cherchent plus
+            // dans le meme bloc) : evite les pics de CPU. La tete deborde de sa fenetre de
+            // quelques echantillons au plus pendant l'attente, sans effet audible.
+            if (! v.fading && spliceCool == 0)
             {
-                if (v.d < centre - W) splice (v, +1, W);
-                else if (v.d > centre + W) splice (v, -1, W);
+                if (v.d < centre - W) { splice (v, +1, W); spliceCool = spliceGap; }
+                else if (v.d > centre + W) { splice (v, -1, W); spliceCool = spliceGap; }
             }
             float s = line.read (v.d);
             if (v.fading)
@@ -948,7 +1046,7 @@ private:
     DoublerParams prm;
     Smooth mixS, dirS, widthS;
     float fs = 48000.f, hpfSet = -1.f, lpfSet = -1.f;
-    int fadeLen = 384, corrLen = 288;
+    int fadeLen = 384, corrLen = 288, spliceCool = 0, spliceGap = 128;
 };
 
 //==============================================================================
@@ -1182,28 +1280,46 @@ private:
     float fs = 48000.f, att = 0.f, rel = 0.f;
 };
 
-// Limiteur de sortie : anticipation optionnelle (mode HQ), gain lisse, plafond -0.3 dBFS
+// Limiteur de sortie : anticipation optionnelle (mode HQ), gain lisse, plafond -0.3 dBFS.
+// 1.2.1 : memoire allouee une fois pour l'anticipation maximale (prepare), changement
+// d'anticipation sans allocation (setLookahead), minimum glissant en O(1) (file monotone)
+// au lieu d'un parcours de toute la fenetre a chaque echantillon. Resultat identique.
 class Limiter
 {
 public:
-    void prepare (double sampleRate, int lookahead)
+    void prepare (double sampleRate, int maxLookahead)
     {
-        fs = (float) sampleRate; la = lookahead;
-        l.prepare (std::max (8, la + 4)); r.prepare (std::max (8, la + 4));
-        peakHold.assign ((size_t) std::max (1, la + 1), 0.f);
-        hp = 0; g = 1.f;
+        fs = (float) sampleRate;
+        maxLa = std::max (0, maxLookahead);
+        l.prepare (std::max (8, maxLa + 4)); r.prepare (std::max (8, maxLa + 4));
+        dqIdx.assign ((size_t) maxLa + 2, 0);
+        dqVal.assign ((size_t) maxLa + 2, 1.f);
         rel = std::exp (-1.f / (0.08f * fs));
+        setLookahead (0);
+    }
+    // sans allocation : utilisable sur le thread audio (pendant un silence de transition)
+    void setLookahead (int lookahead)
+    {
+        la = std::clamp (lookahead, 0, maxLa);
+        l.reset(); r.reset();
+        head = tail = 0; t = 0;
+        g = 1.f; grDb = 0.f;
         att = std::exp (-1.f / std::max ((float) la * 0.5f, 0.0002f * fs));
     }
+    int lookahead() const { return la; }
     inline void process (float& L, float& R)
     {
         const float pk = std::max (std::abs (L), std::abs (R));
         float need = pk > ceil ? ceil / pk : 1.f;
         if (la > 0)
         {
-            // minimum glissant du gain requis sur la fenetre d'anticipation
-            peakHold[(size_t) hp] = need; hp = (hp + 1) % (int) peakHold.size();
-            for (auto v : peakHold) need = std::min (need, v);
+            // minimum glissant du gain requis sur les la + 1 derniers echantillons
+            const int cap = (int) dqIdx.size();
+            while (head != tail && dqVal[(size_t) ((tail - 1 + cap) % cap)] >= need) tail = (tail - 1 + cap) % cap;
+            dqIdx[(size_t) tail] = t; dqVal[(size_t) tail] = need; tail = (tail + 1) % cap;
+            while (dqIdx[(size_t) head] <= t - (int64_t) (la + 1)) head = (head + 1) % cap;
+            need = dqVal[(size_t) head];
+            ++t;
             l.push (L); r.push (R);
             L = l.readInt (la); R = r.readInt (la);
         }
@@ -1216,8 +1332,10 @@ public:
     float grDb = 0.f;
 private:
     DelayLine l, r;
-    std::vector<float> peakHold;
-    int la = 0, hp = 0;
+    std::vector<int64_t> dqIdx;
+    std::vector<float> dqVal;
+    int la = 0, maxLa = 0, head = 0, tail = 0;
+    int64_t t = 0;
     float fs = 48000.f, g = 1.f, att = 0.f, rel = 0.f, ceil = 0.966f;
 };
 

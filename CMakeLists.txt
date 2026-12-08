@@ -90,4 +90,34 @@ if(VCK_TESTS)
         vckAssets
         juce::juce_audio_utils juce::juce_dsp
         juce::juce_recommended_config_flags)
+
+    # Rendu de reference (comparaison sonore entre versions : Tests/compare_ref.py)
+    juce_add_console_app(vckRender PRODUCT_NAME "vckRender")
+    target_sources(vckRender PRIVATE Tests/RenderRef.cpp ${VCK_SOURCES})
+    target_compile_definitions(vckRender PRIVATE
+        JucePlugin_Name="vck" JucePlugin_VersionString="${PROJECT_VERSION}"
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
+    if(MSVC)
+        target_compile_options(vckRender PRIVATE /utf-8)
+        target_link_options(vckRender PRIVATE /STACK:16777216)
+    endif()
+    # Allocations memoire sur le thread audio, scenario par scenario (Tests/RtChecks.h)
+    juce_add_console_app(vckRtCheck PRODUCT_NAME "vckRtCheck")
+    target_sources(vckRtCheck PRIVATE Tests/RtCheckMain.cpp ${VCK_SOURCES})
+    target_compile_definitions(vckRtCheck PRIVATE
+        JucePlugin_Name="vck" JucePlugin_VersionString="${PROJECT_VERSION}"
+        JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    if(MSVC)
+        target_compile_options(vckRtCheck PRIVATE /utf-8)
+        target_link_options(vckRtCheck PRIVATE /STACK:16777216)
+    endif()
+    target_link_libraries(vckRtCheck PRIVATE
+        vckAssets
+        juce::juce_audio_utils juce::juce_dsp
+        juce::juce_recommended_config_flags)
+
+    target_link_libraries(vckRender PRIVATE
+        vckAssets
+        juce::juce_audio_utils juce::juce_dsp
+        juce::juce_recommended_config_flags)
 endif()

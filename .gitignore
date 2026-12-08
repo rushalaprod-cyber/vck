@@ -7,3 +7,4 @@ test-output/
 packaging/windows/output/
 *.user
 .vs/
+__pycache__/

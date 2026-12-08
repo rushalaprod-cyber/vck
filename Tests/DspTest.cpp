@@ -7,6 +7,9 @@
 #include "../Source/PluginProcessor.h"
 #include "../Source/PluginEditor.h"
 #include <cstdio>
+#include <thread>
+#define VCK_ALLOC_HOOK
+#include "RtChecks.h"
 
 using namespace juce;
 
@@ -180,6 +183,10 @@ static float formantMatch (const AudioBuffer<float>& out, double fs)
     return count > 0 ? (float) (sum / count) : 0.f;
 }
 
+// 1.2.1 : le lecteur de clip sort des evenements courts (POD) au lieu d'un MidiBuffer
+static bool isOn (const vck::ShortMidi& m)  { return (m.status & 0xF0) == 0x90 && m.d2 > 0; }
+static bool isOff (const vck::ShortMidi& m) { return (m.status & 0xF0) == 0x80 || ((m.status & 0xF0) == 0x90 && m.d2 == 0); }
+
 static bool finiteAll (const AudioBuffer<float>& b)
 {
     for (int c = 0; c < b.getNumChannels(); ++c)
@@ -305,16 +312,16 @@ int main()
 
         for (double bpm : { 90.0, 128.0, 174.0 })
         {
-            vck::ClipPlayer pl; pl.reset();
+            static vck::ClipPlayer pl; pl.reset();
             const double bps = bpm / 60.0 / fs;
             std::vector<int> onsets;
             double beat = 0; long long sample = 0;
             const int blocks = (int) std::ceil (20.0 * 60.0 / bpm * fs / 480.0);   // 20 temps = 2,5 tours de clip
             for (int b = 0; b < blocks; ++b)
             {
-                MidiBuffer mb;
+                vck::ClipPlayer::Out mb;
                 pl.process (clip, beat, bps, 480, 0, true, mb);
-                for (const auto m : mb) if (m.getMessage().isNoteOn()) onsets.push_back ((int) (sample + m.samplePosition));
+                for (const auto& m : mb) if (isOn (m)) onsets.push_back ((int) (sample + m.pos));
                 beat += 480 * bps; sample += 480;
             }
             const double spb = 60.0 / bpm * fs;
@@ -467,6 +474,7 @@ int main()
         const int hq = p.getLatencySamples();
         setP (p, "noLatency", 1);
         render (p, fs, 0.2, false);
+        p.reportLatencyIfChanged();   // 1.2.1 : l'hote est prevenu depuis le thread message (minuterie)
         const int nl = p.getLatencySamples();
         std::printf ("  latence HQ %d echantillons (%.1f ms), NO LATENCY %d\n", hq, 1000.0 * hq / fs, nl);
         CHECK (hq > 0 && nl == 0, "NO LATENCY");
@@ -518,17 +526,17 @@ int main()
         vck::Clip c; c.name = "suite"; c.lengthBeats = 8.0;
         for (int k = 0; k < 4; ++k) c.notes.push_back ({ (double) k * 2.0, 1.0, 60 + k * 2, 0.9f, false });
         // GATE 50 % : chaque note dure une croche au lieu d'une noire
-        vck::ClipPlayer pl; pl.reset();
+        static vck::ClipPlayer pl; pl.reset();
         const double bps = 120.0 / 60.0 / fs;
         int onAt = -1, offAt = -1; long long smp = 0; double beat = 0;
         for (int b = 0; b < 200 && offAt < 0; ++b)
         {
-            MidiBuffer mb;
+            vck::ClipPlayer::Out mb;
             pl.process (c, beat, bps, 480, 0, true, mb, 0.5);
-            for (const auto m : mb)
+            for (const auto& m : mb)
             {
-                if (m.getMessage().isNoteOn() && onAt < 0) onAt = (int) (smp + m.samplePosition);
-                if (m.getMessage().isNoteOff() && onAt >= 0 && offAt < 0) offAt = (int) (smp + m.samplePosition);
+                if (isOn (m) && onAt < 0) onAt = (int) (smp + m.pos);
+                if (isOff (m) && onAt >= 0 && offAt < 0) offAt = (int) (smp + m.pos);
             }
             beat += 480 * bps; smp += 480;
         }
@@ -541,9 +549,9 @@ int main()
         std::vector<long long> ons;
         for (int b = 0; b < 1000; ++b)
         {
-            MidiBuffer mb;
+            vck::ClipPlayer::Out mb;
             pl.process (c, beat, bps, 480, 0, true, mb);
-            for (const auto m : mb) if (m.getMessage().isNoteOn() && m.getMessage().getNoteNumber() == 60) ons.push_back (smp + m.samplePosition);
+            for (const auto& m : mb) if (isOn (m) && m.d1 == 60) ons.push_back (smp + m.pos);
             beat += 480 * bps; smp += 480;
         }
         CHECK (ons.size() >= 2 && std::llabs ((ons[1] - ons[0]) - (long long) std::llround (8.0 / bps)) <= 1, "longueur de boucle");
@@ -583,6 +591,308 @@ int main()
         const double w0 = side (0.f), w1 = side (1.f);
         std::printf ("  rapport cote / centre : largeur 0 %% = %.1f dB, 100 %% = %.1f dB\n", w0, w1);
         CHECK (w1 > w0 + 10.0, "largeur des harmonies");
+    }
+
+
+    // ================================================================== 1.2.1 : temps reel et robustesse
+    std::printf ("== 1.2.1 : allocations sur le thread audio (audit P0 n° 1 a 4)\n");
+    {
+        for (auto& r : rt::runAll())
+        {
+            std::printf ("  %-34s allocations %ld   liberations %ld\n", r.name, r.allocs, r.frees);
+            CHECK (r.allocs == 0 && r.frees == 0, (String ("allocation sur le thread audio : ") + r.name).toRawUTF8());
+        }
+    }
+
+    std::printf ("== 1.2.1 : pire bloc (audit P0 n° 5 a 7)\n");
+    {
+        // banc complet en une fois (ce que 1.2.0 faisait dans un seul bloc a chaque mouvement)
+        {
+            static vck::Bank bank;
+            const double t0 = Time::getMillisecondCounterHiRes();
+            for (int k = 0; k < 20; ++k) bank.design (64, 60.f + (float) k, 12000.f, 0.5f, (float) fs, false);
+            std::printf ("  conception complete du banc 64 bandes : %.0f us (1.2.0 : dans le bloc, a chaque mouvement de SHARP / LOW / HIGH)\n",
+                         (Time::getMillisecondCounterHiRes() - t0) * 1000.0 / 20.0);
+        }
+        for (int B : { 32, 64, 128, 512 })
+        {
+            double bestWorst = 1e9, p99 = 0.0;
+            for (int trial = 0; trial < 3; ++trial)
+            {
+                VckProcessor p;
+                p.setPlayConfigDetails (2, 2, fs, B);
+                p.prepareToPlay (fs, B);
+                rt::PlayHead ph; p.setPlayHead (&ph);
+                p.setClip (rt::makeClip (64, 8.0));
+                setP (p, "source", 0); setP (p, "bands", 6); setP (p, "unison", 7); setP (p, "dblVoices", 2);
+                setP (p, "reverb", 0.3f); setP (p, "delayMix", 0.3f); setP (p, "ensemble", 0.5f); setP (p, "phaser", 0.5f); setP (p, "comp", 0.5f);
+                AudioBuffer<float> buf (4, B);
+                FakeVoice v (fs);
+                Random rng (11);
+                std::vector<double> times;
+                const int blocks = (int) (4.0 * fs / B);
+                for (int b = 0; b < blocks; ++b)
+                {
+                    // automation continue de la forme du banc + bascules NO LATENCY
+                    setP (p, "sharp", rng.nextFloat()); setP (p, "loFreq", 40.f + 300.f * rng.nextFloat());
+                    setP (p, "hiFreq", 4000.f + 10000.f * rng.nextFloat());
+                    if (b % 300 == 150) setP (p, "noLatency", (b / 300) % 2 == 0 ? 1.f : 0.f);
+                    for (int i = 0; i < B; ++i) { const float x = v.next(); buf.setSample (0, i, x); buf.setSample (1, i, x); }
+                    MidiBuffer mb;
+                    if (b % 40 == 0) mb.addEvent (MidiMessage::noteOn (1, 50 + b % 20, 0.8f), 0);
+                    AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, B);
+                    const double t0 = Time::getMillisecondCounterHiRes();
+                    p.processBlock (view, mb);
+                    times.push_back (Time::getMillisecondCounterHiRes() - t0);
+                    ph.ppq += B / fs * 2.0;
+                }
+                p.setPlayHead (nullptr);
+                std::sort (times.begin(), times.end());
+                bestWorst = std::min (bestWorst, times.back());
+                p99 = std::max (p99, times[(size_t) (times.size() * 99 / 100)]);
+            }
+            const double budget = 1000.0 * B / fs;
+            std::printf ("  bloc de %3d : pire %.3f ms, 99e centile %.3f ms, budget %.3f ms (pire = %.0f %% du budget)\n",
+                         B, bestWorst, p99, budget, 100.0 * bestWorst / budget);
+            if (B >= 64) CHECK (bestWorst < budget, "pire bloc plus long que le temps reel");
+        }
+    }
+
+    std::printf ("== 1.2.1 : bascule NO LATENCY (notes, clic, latence)\n");
+    {
+        // une note-off en attente dans la file au moment de la bascule ne doit pas etre perdue
+        VckProcessor p; p.setPlayConfigDetails (2, 2, fs, 480); p.prepareToPlay (fs, 480);
+        setP (p, "source", 0);
+        AudioBuffer<float> buf (4, 480);
+        auto block = [&] (MidiBuffer& mb) { buf.clear(); AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, 480); p.processBlock (view, mb); };
+        { MidiBuffer mb; mb.addEvent (MidiMessage::noteOn (1, 60, 0.9f), 0); block (mb); }
+        for (int i = 0; i < 10; ++i) { MidiBuffer mb; block (mb); }
+        { MidiBuffer mb; mb.addEvent (MidiMessage::noteOff (1, 60), 470); block (mb); }   // note-off encore dans la file (HQ : +840)
+        { MidiBuffer mb; setP (p, "noLatency", 1); block (mb); }
+        for (int i = 0; i < 100; ++i) { MidiBuffer mb; block (mb); }
+        bool stuck = false; for (auto& w : p.uiInNotes) stuck = stuck || w.load() != 0u;
+        bool sounding = false; for (auto& w : p.uiNotes) sounding = sounding || w.load() != 0u;
+        std::printf ("  note-off en attente pendant la bascule : %s\n", (stuck || sounding) ? "PERDUE (note bloquee)" : "jouee");
+        CHECK (! stuck && ! sounding, "note bloquee apres la bascule NO LATENCY");
+        p.reportLatencyIfChanged();
+        CHECK (p.getLatencySamples() == 0, "latence NO LATENCY annoncee");
+        setP (p, "noLatency", 0);
+        { MidiBuffer mb; block (mb); }
+        p.reportLatencyIfChanged();
+        CHECK (p.getLatencySamples() == 840, "latence HQ annoncee");
+
+        // clic : BYPASS sur un sinus, on bascule ; le plus grand saut entre deux echantillons
+        // ne doit pas depasser celui du sinus lui-meme (plus une marge)
+        VckProcessor q; q.setPlayConfigDetails (2, 2, fs, 256); q.prepareToPlay (fs, 256);
+        setP (q, "bypass", 1);
+        AudioBuffer<float> b2 (4, 256);
+        double ph = 0.0; float last = 0.f, worstJump = 0.f; bool first = true;
+        for (int k = 0; k < 400; ++k)
+        {
+            if (k == 100 || k == 200 || k == 300) setP (q, "noLatency", k == 200 ? 0.f : 1.f);
+            for (int i = 0; i < 256; ++i) { const float x = 0.5f * (float) std::sin (ph); ph += 2.0 * MathConstants<double>::pi * 440.0 / fs; b2.setSample (0, i, x); b2.setSample (1, i, x); }
+            MidiBuffer mb; AudioBuffer<float> view (b2.getArrayOfWritePointers(), 2, 256); q.processBlock (view, mb);
+            for (int i = 0; i < 256; ++i) { const float y = b2.getSample (0, i); if (! first && k > 20) worstJump = std::max (worstJump, std::abs (y - last)); last = y; first = false; }
+        }
+        const float sineStep = 0.5f * (float) (2.0 * MathConstants<double>::pi * 440.0 / fs);
+        std::printf ("  plus grand saut pendant 3 bascules : %.4f (pente max du sinus %.4f)\n", worstJump, sineStep);
+        CHECK (worstJump < sineStep * 1.6f, "clic a la bascule NO LATENCY");
+    }
+
+    std::printf ("== 1.2.1 : fin de boucle du clip\n");
+    {
+        // note qui finit pile en fin de boucle (bug 1.2.0 : jamais de note-off)
+        vck::Clip c; c.lengthBeats = 4.0;
+        c.notes.push_back ({ 0.0, 1.0, 60, 0.8f, false });
+        c.notes.push_back ({ 3.0, 1.0, 67, 0.8f, false });
+        static vck::ClipPlayer pl; pl.reset();
+        const double bps = 120.0 / 60.0 / fs;
+        double beat = 0; int ons67 = 0, offs67 = 0; bool heldAtLoop = false;
+        for (int b = 0; b < 300; ++b)
+        {
+            vck::ClipPlayer::Out mb;
+            pl.process (c, beat, bps, 480, 0, true, mb);
+            for (const auto& m : mb) if (m.d1 == 67) { if (isOn (m)) ++ons67; else if (isOff (m)) ++offs67; }
+            beat += 480 * bps;
+            if (beat > 4.05 && beat < 4.3 && ons67 > offs67) heldAtLoop = true;
+        }
+        std::printf ("  note 3 -> 4 (fin de boucle) : %d note-on, %d note-off%s\n", ons67, offs67, heldAtLoop ? ", TENUE apres la boucle" : "");
+        CHECK (! heldAtLoop && ons67 > 0 && std::abs (ons67 - offs67) <= 1, "note-off en fin de boucle");
+    }
+
+    std::printf ("== 1.2.1 : edition du clip pendant la lecture (deux threads)\n");
+    {
+        VckProcessor p; p.setPlayConfigDetails (2, 2, fs, 128); p.prepareToPlay (fs, 128);
+        rt::PlayHead ph; p.setPlayHead (&ph);
+        setP (p, "source", 0);
+        std::atomic<bool> stop { false };
+        std::atomic<int> edits { 0 };
+        std::thread editor ([&]
+        {
+            Random r (5);
+            while (! stop.load())
+            {
+                p.setClip (rt::makeClip (1 + r.nextInt (400), 4.0 + 4.0 * r.nextInt (3)));
+                if (r.nextInt (10) == 0) p.clearMidi();
+                (void) p.getClipCopy();
+                ++edits;
+                std::this_thread::sleep_for (std::chrono::microseconds (300));
+            }
+        });
+        AudioBuffer<float> buf (4, 128);
+        FakeVoice v (fs);
+        bool finite = true; int notesSeen = 0;
+        const long a0 = rt::allocs.load();
+        for (int b = 0; b < 3000; ++b)
+        {
+            for (int i = 0; i < 128; ++i) { const float x = v.next(); buf.setSample (0, i, x); buf.setSample (1, i, x); }
+            MidiBuffer mb; AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, 128);
+            { rt::AudioScope sc; p.processBlock (view, mb); }
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < 128; ++i) finite = finite && std::isfinite (buf.getSample (c, i));
+            for (auto& w : p.uiNotes) if (w.load() != 0u) { ++notesSeen; break; }
+            ph.ppq += 128 / fs * 2.0;
+        }
+        stop = true; editor.join();
+        p.setPlayHead (nullptr);
+        std::printf ("  %d editions pendant 8 s de lecture : sortie %s, notes jouees %s, allocations audio %ld\n",
+                     edits.load(), finite ? "propre" : "NaN", notesSeen > 0 ? "oui" : "non", rt::allocs.load() - a0);
+        CHECK (finite && notesSeen > 0 && rt::allocs.load() == a0, "edition concurrente du clip");
+    }
+
+    std::printf ("== 1.2.1 : sauvegarde / restauration (parametres, clip, slots A-D, taille)\n");
+    {
+        VckProcessor p; p.setPlayConfigDetails (2, 2, fs, 480); p.prepareToPlay (fs, 480);
+        p.presets.load ("Digital Love");
+        setP (p, "formant", 3.5f); setP (p, "key", 4); setP (p, "noLatency", 1);
+        p.setClip (rt::makeClip (12, 8.0));
+        p.copySlotTo (1);                           // B = copie de A
+        p.selectSlot (2); setP (p, "formant", -6.f); // C modifie
+        p.selectSlot (0);
+        p.editorWidth = 1000;
+        MemoryBlock mb; p.getStateInformation (mb);
+        VckProcessor q; q.setStateInformation (mb.getData(), (int) mb.getSize());
+        bool same = true;
+        for (auto* prm : p.getParameters())
+            if (auto* rp = dynamic_cast<RangedAudioParameter*> (prm))
+                same = same && std::abs (rp->getValue() - q.apvts.getParameter (rp->getParameterID())->getValue()) < 1e-6f;
+        CHECK (same, "parametres restaures");
+        CHECK (q.getClipCopy().notes.size() == 12 && std::abs (q.getClipCopy().lengthBeats - 8.0) < 1e-9, "clip restaure");
+        CHECK (q.slotHasState (1) && q.slotHasState (2) && ! q.slotHasState (3), "slots restaures");
+        q.selectSlot (2);
+        CHECK (std::abs (q.apvts.getRawParameterValue ("formant")->load() + 6.f) < 1e-3f, "contenu du slot C");
+        CHECK (q.editorWidth.load() == 1000, "taille de l'interface restauree");
+        CHECK (q.presets.getCurrent() == p.presets.getCurrent(), "nom du preset restaure");
+        // ancien etat (1.2.0, sans slots ni taille) : se charge toujours
+        auto xml = p.apvts.copyState().createXml();
+        MemoryBlock old; AudioProcessor::copyXmlToBinary (*xml, old);
+        VckProcessor r; r.setStateInformation (old.getData(), (int) old.getSize());
+        CHECK (r.editorWidth.load() == 0 && std::abs (r.apvts.getRawParameterValue ("formant")->load() - 3.5f) < 1e-3f, "etat 1.2.0");
+        // etat corrompu : ignore sans plantage
+        const char junk[] = "pas un etat";
+        r.setStateInformation (junk, (int) sizeof (junk));
+        std::printf ("  parametres, clip, slots A-D, taille, etat 1.2.0, etat corrompu : OK\n");
+    }
+
+    std::printf ("== 1.2.1 : presets (chargement, etat, suivant / precedent)\n");
+    {
+        VckProcessor p; p.setPlayConfigDetails (2, 2, fs, 480); p.prepareToPlay (fs, 480);
+        const auto names = p.presets.getFactoryNames();
+        int ok = 0;
+        for (auto& nm : names)
+        {
+            p.presets.load (nm);
+            MemoryBlock mb; p.getStateInformation (mb);
+            VckProcessor q; q.setStateInformation (mb.getData(), (int) mb.getSize());
+            bool same = q.presets.getCurrent() == nm;
+            for (auto* prm : p.getParameters())
+                if (auto* rp = dynamic_cast<RangedAudioParameter*> (prm))
+                    same = same && std::abs (rp->getValue() - q.apvts.getParameter (rp->getParameterID())->getValue()) < 1e-6f;
+            ok += same ? 1 : 0;
+        }
+        p.presets.load (names[0]); p.presets.previous();
+        const bool wrap = p.presets.getCurrent() != names[0];
+        p.presets.next();
+        std::printf ("  %d / %d presets identiques apres sauvegarde du projet ; precedent / suivant %s\n", ok, names.size(), (wrap && p.presets.getCurrent() == names[0]) ? "OK" : "KO");
+        CHECK (ok == names.size(), "preset different apres restauration");
+        CHECK (wrap && p.presets.getCurrent() == names[0], "precedent / suivant");
+    }
+
+    std::printf ("== 1.2.1 : cas limites (frequences, tailles de bloc, mono, MIDI en rafale, gros clip)\n");
+    {
+        bool allFinite = true;
+        for (double sr : { 44100.0, 96000.0, 192000.0 })
+            for (int B : { 1, 17, 4096 })
+            {
+                VckProcessor p; p.setPlayConfigDetails (2, 2, sr, B); p.prepareToPlay (sr, B);
+                p.presets.load ("Harder Better Faster");
+                setP (p, "dblVoices", 2);
+                AudioBuffer<float> buf (4, B);
+                FakeVoice v (sr);
+                const int blocks = (int) (0.5 * sr / B) + 1;
+                for (int b = 0; b < blocks; ++b)
+                {
+                    for (int i = 0; i < B; ++i) { const float x = v.next(); buf.setSample (0, i, x); buf.setSample (1, i, x); }
+                    MidiBuffer mb; if (b == 0) mb.addEvent (MidiMessage::noteOn (1, 57, 0.9f), 0);
+                    if (b == blocks / 2) setP (p, "noLatency", 1);
+                    AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, B); p.processBlock (view, mb);
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < B; ++i) allFinite = allFinite && std::isfinite (buf.getSample (c, i)) && std::abs (buf.getSample (c, i)) <= 1.f;
+                }
+            }
+        CHECK (allFinite, "NaN ou depassement selon la frequence / la taille de bloc");
+        // mono
+        {
+            VckProcessor p;
+            AudioProcessor::BusesLayout l; l.inputBuses.add (AudioChannelSet::mono()); l.outputBuses.add (AudioChannelSet::mono()); l.inputBuses.add (AudioChannelSet::disabled());
+            const bool okLayout = p.setBusesLayout (l);
+            p.prepareToPlay (fs, 256);
+            AudioBuffer<float> buf (1, 256); FakeVoice v (fs); bool fin = true;
+            for (int b = 0; b < 200; ++b) { for (int i = 0; i < 256; ++i) buf.setSample (0, i, v.next()); MidiBuffer mb; p.processBlock (buf, mb);
+                                            for (int i = 0; i < 256; ++i) fin = fin && std::isfinite (buf.getSample (0, i)); }
+            CHECK (okLayout && fin, "mono");
+        }
+        // MIDI en rafale : 20 000 evenements dans un bloc (plus que la file) -> pas de plantage
+        {
+            VckProcessor p; p.setPlayConfigDetails (2, 2, fs, 512); p.prepareToPlay (fs, 512); setP (p, "source", 0);
+            AudioBuffer<float> buf (4, 512); buf.clear();
+            MidiBuffer mb; for (int k = 0; k < 10000; ++k) { mb.addEvent (MidiMessage::noteOn (1, k % 128, 0.5f), k % 512); mb.addEvent (MidiMessage::noteOff (1, k % 128), k % 512); }
+            AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, 512);
+            p.processBlock (view, mb);
+            for (int b = 0; b < 50; ++b) { MidiBuffer e; p.processBlock (view, e); }
+            CHECK (std::isfinite (buf.getSample (0, 0)), "MIDI en rafale");
+        }
+        // clip de 5000 notes : limite a 4096 (capacite fixe du lecteur)
+        {
+            VckProcessor p;
+            p.setClip (rt::makeClip (5000, 64.0));
+            CHECK ((int) p.getClipCopy().notes.size() == vck::Clip::maxNotes, "clip limite a 4096 notes");
+            vck::Clip e; e.lengthBeats = 0.0; p.setClip (e);   // clip vide / longueur nulle
+            AudioBuffer<float> buf (4, 256); buf.clear(); p.setPlayConfigDetails (2, 2, fs, 256); p.prepareToPlay (fs, 256);
+            setP (p, "source", 0);
+            for (int b = 0; b < 20; ++b) { MidiBuffer mb; AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, 256); p.processBlock (view, mb); }
+        }
+        std::printf ("  44,1 / 96 / 192 kHz x blocs de 1 / 17 / 4096, mono, 20 000 evenements MIDI, clip de 5000 notes : OK\n");
+    }
+
+    std::printf ("== 1.2.1 : bypass de l'hote aligne sur la latence\n");
+    {
+        VckProcessor p; p.setPlayConfigDetails (2, 2, fs, 256); p.prepareToPlay (fs, 256);
+        p.presets.load ("Robot Rock");
+        const int lat = p.getLatencySamples();
+        const int total = 256 * 200;
+        std::vector<float> in ((size_t) total), out ((size_t) total);
+        Random r (9); for (auto& x : in) x = 0.5f * (r.nextFloat() - 0.5f);
+        AudioBuffer<float> buf (4, 256);
+        for (int pos = 0; pos < total; pos += 256)
+        {
+            for (int i = 0; i < 256; ++i) { buf.setSample (0, i, in[(size_t) (pos + i)]); buf.setSample (1, i, in[(size_t) (pos + i)]); }
+            MidiBuffer mb; AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, 256); p.processBlockBypassed (view, mb);
+            for (int i = 0; i < 256; ++i) out[(size_t) (pos + i)] = buf.getSample (0, i);
+        }
+        double e = 0.0, sgl = 0.0;
+        for (int i = (int) fs / 2; i < total; ++i) { const double d = out[(size_t) i] - in[(size_t) (i - lat)]; e += d * d; sgl += (double) in[(size_t) i] * in[(size_t) i]; }
+        const double errDb = 10.0 * std::log10 (e / sgl + 1e-30);
+        std::printf ("  sortie = entree retardee de %d echantillons : ecart %.1f dB\n", lat, errDb);
+        CHECK (errDb < -90.0 && p.getBypassParameter() != nullptr, "bypass de l'hote");
     }
 
     // ------------------------------------------------------------------ interface

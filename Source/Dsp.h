@@ -929,8 +929,6 @@ public:
         mixS.init (0.f, 30.f, fs); dirS.init (1.f, 30.f, fs); widthS.init (1.f, 60.f, fs);
         fadeLen = (int) (0.008f * fs);
         corrLen = (int) (0.006f * fs);
-        spliceGap = (int) (0.0027f * fs);   // 128 echantillons a 48 kHz
-        spliceCool = 0;
     }
     void setParams (const DoublerParams& p) { prm = p; }
     void reset() { line.reset(); for (auto& v : vs) v.d = -1.f; }
@@ -948,7 +946,6 @@ public:
         const float norm = nv == 0 ? 0.f : 1.f / std::sqrt ((float) nv) * 1.25f;
         float oL = 0.f, oR = 0.f;
         const float rate = std::max (0.05f, prm.rate);
-        if (spliceCool > 0) --spliceCool;
         for (int i = 0; i < 4; ++i)
         {
             auto& v = vs[(size_t) i];
@@ -974,13 +971,13 @@ public:
             v.d += step;
             if (v.fading) v.dOld += step;
             const float W = std::clamp (0.4f * centre, 0.003f * fs, 0.012f * fs);
-            // 1.2.1 : une seule recherche de raccord a la fois (les 4 voix ne cherchent plus
-            // dans le meme bloc) : evite les pics de CPU. La tete deborde de sa fenetre de
-            // quelques echantillons au plus pendant l'attente, sans effet audible.
-            if (! v.fading && spliceCool == 0)
+            // Raccords decales entre voix (audit P0 n 6) essayes puis retires en 1.2.1 : ils
+            // changeaient le son des presets a 4 voix (ecart -9 dB avec 1.2.0) pour un gain de
+            // CPU faible (pire bloc deja < 20 % du budget a 32 echantillons). Comportement 1.2.0.
+            if (! v.fading)
             {
-                if (v.d < centre - W) { splice (v, +1, W); spliceCool = spliceGap; }
-                else if (v.d > centre + W) { splice (v, -1, W); spliceCool = spliceGap; }
+                if (v.d < centre - W) splice (v, +1, W);
+                else if (v.d > centre + W) splice (v, -1, W);
             }
             float s = line.read (v.d);
             if (v.fading)
@@ -1046,7 +1043,7 @@ private:
     DoublerParams prm;
     Smooth mixS, dirS, widthS;
     float fs = 48000.f, hpfSet = -1.f, lpfSet = -1.f;
-    int fadeLen = 384, corrLen = 288, spliceCool = 0, spliceGap = 128;
+    int fadeLen = 384, corrLen = 288;
 };
 
 //==============================================================================

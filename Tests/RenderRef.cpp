@@ -1,3 +1,4 @@
+#include <cstdlib>
 // Rendu de reference de vck : chaque preset d'usine joue sur la voix de synthese des tests,
 // ecrit en WAV 32 bits flottants. Sert a comparer deux versions (ex. 1.2.0 et 1.2.1) :
 //   vckRender <dossier>        puis   python3 Tests/compare_ref.py <dossier A> <dossier B>
@@ -53,6 +54,10 @@ int main (int argc, char** argv)
         p.setPlayConfigDetails (2, 2, fs, block);
         p.prepareToPlay (fs, block);
         p.presets.load (names[i]);
+        // options de comparaison : VCK_NL=<id> VCK_NLV=<valeur> fixe un parametre apres le preset ;
+        // VCK_NOTEPOS=1 joue les notes MIDI a 1 s au lieu de 0 (hors de toute transition de depart)
+        if (std::getenv ("VCK_NL") != nullptr)
+            if (auto* prm = p.apvts.getParameter (std::getenv ("VCK_NL"))) prm->setValueNotifyingHost (std::atof (std::getenv ("VCK_NLV")));
         const bool midi = (int) p.apvts.getRawParameterValue ("source")->load() == 0;
         AudioBuffer<float> out (2, total), buf (4, block);
         Voice v (fs);
@@ -62,7 +67,7 @@ int main (int argc, char** argv)
             buf.clear();
             for (int k = 0; k < n; ++k) { const float x = v.next(); buf.setSample (0, k, x); buf.setSample (1, k, x); }
             MidiBuffer mb;
-            if (midi && pos == 0) for (int nt : { 48, 55, 60, 64 }) mb.addEvent (MidiMessage::noteOn (1, nt, 0.9f), 0);
+            if (midi && pos == (std::getenv ("VCK_NOTEPOS") ? (int) (fs * 1.0) / block * block : 0)) for (int nt : { 48, 55, 60, 64 }) mb.addEvent (MidiMessage::noteOn (1, nt, 0.9f), 0);
             AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, n);
             p.processBlock (view, mb);
             out.copyFrom (0, pos, buf, 0, 0, n);

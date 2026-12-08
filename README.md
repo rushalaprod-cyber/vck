@@ -1,7 +1,7 @@
 # vck — vocoder
 
 Vocoder VST3 / AU / application autonome, Windows et macOS (Apple Silicon + Intel).
-Même univers visuel que **ravenn**.
+Charte graphique commune de la suite (**VENOM**, comme ravenn) et membre de l'**écosystème** (look et disposition réglables depuis le hub).
 
 ![vck](dist/apercu-interface.png)
 
@@ -9,9 +9,22 @@ Même univers visuel que **ravenn**.
 
 Télécharge l'installeur dans la page **Releases** du dépôt :
 
-- **Windows** : `vck-1.2.0-windows-setup.exe` → installe le VST3 (`C:\Program Files\Common Files\VST3`) et l'application.
-- **macOS** : `vck-1.2.0-macos.pkg` → installe VST3, AU et l'application.
+- **Windows** : `vck-1.2.1-windows-setup.exe` → installe le VST3 (`C:\Program Files\Common Files\VST3`) et l'application.
+- **macOS** : `vck-1.2.1-macos.pkg` → installe VST3, AU et l'application.
   Le plugin n'est pas notarisé : si macOS bloque l'installeur, clic droit → **Ouvrir**.
+
+## Nouveautés 1.2.1
+
+- **Temps réel** : plus aucune allocation mémoire ni appel à l'hôte sur le thread audio (0 dans 7 scénarios mesurés, contre 906 allocations et 505 libérations en 1.2.0) ; la bascule **NO LATENCY** se fait en fondu, sans note bloquée ; le clip MIDI s'édite pendant la lecture sans verrou ; le banc de filtres se recalcule par lots (SHARP / LOW / HIGH / bandes) ; limiteur à coût constant ; bypass de l'hôte aligné sur la latence ; slots A / B / C / D sauvés avec le projet.
+- **Son** : celui de 1.2.0. En régime établi, écart de −78,8 dB sur les 35 presets, qui n'est qu'un gain de +0,001 dB (−152 dB une fois ce gain retiré) ; seuls changent le démarrage (le limiteur 1.2.0 démarrait atténué) et la bascule NO LATENCY (fondu de 3 ms). Détails : `docs/vck-1.2.1.md`.
+- **Interface** : charte VENOM (noir, un accent, police Aldine, minuscules, potards sans zoom), barre du haut avec menu **⋯**, ligne d'aide en bas, onglets en bas, fenêtre redimensionnable.
+
+## Fenêtre et menu ⋯
+
+- Ouverture à **930 x 690** (75 %). Coin en bas à droite pour redimensionner, de 70 % (868 x 644) à 150 % (1860 x 1380), proportions gardées.
+- La taille est **sauvée avec le projet**. Une taille invalide (ancien projet, fichier abîmé) ou plus grande que l'écran revient à une taille valide.
+- Menu **⋯** : presets, sauver / importer / exporter, dossier des presets, **taille de la fenêtre** (70 à 150 %, « ouvrir les nouvelles fenêtres à cette taille », « revenir à la taille par défaut »), **look** (12 looks VENOM, gardés sur cette machine), **aide au survol**, **documentation** (cette page), **à propos** (version, formats, latence, raccourcis).
+- Page des presets : clic droit sur un preset utilisateur = **renommer** ou **supprimer** (corbeille).
 
 ## En 30 secondes
 
@@ -39,7 +52,7 @@ Tes presets : bouton **SAVE** (dossier `Documents/vck/Presets`).
 
 ## Ce qu'il y a dedans
 
-**En-tête comme ravenn** : UNDO / REDO / RESET, page de presets (catégories, recherche, SAVE / IMPORT / EXPORT / DOSSIER), slots A / B / C / D, **NO LATENCY**, BYPASS.
+**En-tête comme ravenn** : UNDO / REDO / RESET, page de presets (catégories, recherche, SAVE / IMPORT / EXPORT / DOSSIER), **NO LATENCY**, latence affichée, BYPASS, slots A / B / C / D, menu ⋯.
 Un preset ne change jamais ta **gamme** (KEY / SCALE), ton clip MIDI, ton niveau d'entrée ni ta sortie.
 
 - **VOCODER** — 8 à 64 bandes, vrais passe-bandes de **Butterworth** (8e ordre en analyse, 6e en synthèse) calculés en tableaux (vectorisés).
@@ -61,16 +74,21 @@ Un preset ne change jamais ta **gamme** (KEY / SCALE), ton clip MIDI, ton niveau
 |---|---|
 | ![auto](dist/apercu-auto.png) | ![doubler](dist/apercu-doubler.png) |
 | ![effects](dist/apercu-effects.png) | ![presets](dist/apercu-presets.png) |
-| ![piano roll](dist/apercu-piano-roll.png) | |
+| ![piano roll](dist/apercu-piano-roll.png) | ![carrier](dist/apercu-carrier.png) |
 
 ## Compiler
 
 ```
 cmake -B build
-cmake --build build --config Release --target vck_VST3 vck_Standalone vckTest
+cmake --build build --config Release --target vck_VST3 vck_Standalone vckTest vckRtCheck
 build/vckTest_artefacts/Release/vckTest
+build/vckRtCheck_artefacts/Release/vckRtCheck
 ```
 
-`vckTest` rend tous les presets, vérifie la précision MIDI / BPM, le suivi de hauteur, l'intelligibilité, la performance et produit la capture `dist/apercu-interface.png`.
+- `vckTest` rend tous les presets, vérifie la précision MIDI / BPM, le suivi de hauteur, l'intelligibilité, la performance, les points de l'audit 1.2.1 (allocations, pire bloc, bascule NO LATENCY, fin de boucle, édition du clip sur deux threads, sauvegarde / restauration, presets, cas limites, bypass), la fenêtre (taille d'ouverture, limites, menu, aucun chevauchement à 4 tailles x 5 pages) et produit les captures `dist/apercu-*.png`.
+- `vckRtCheck` compte les allocations sur le thread audio, scénario par scénario (Linux : malloc + new ; macOS / Windows : new seulement).
+- `vckRender` + `Tests/compare_ref.py` : rendus de référence pour comparer le son entre deux versions.
+
+Écosystème : `modules/eco_skin` est une copie de `ecosysteme/juce/eco_skin` (spec de skin 1, module 1.0.0, commit 24a7960 du 1er déc. 2026).
 
 Chaque push compile Windows + macOS sur GitHub Actions ; un tag `v*` publie les installeurs dans une release.

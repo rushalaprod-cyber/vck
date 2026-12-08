@@ -17,10 +17,23 @@ jobs:
         run: cmake -B build -A x64
 
       - name: Build
-        run: cmake --build build --config Release --target vck_VST3 vck_Standalone vckTest --parallel
+        run: cmake --build build --config Release --target vck_VST3 vck_Standalone vckTest vckRtCheck --parallel
 
       - name: Tests
         run: build\vckTest_artefacts\Release\vckTest.exe
+
+      - name: Allocations sur le thread audio
+        run: build\vckRtCheck_artefacts\Release\vckRtCheck.exe
+
+      # pluginval (Tracktion, libre), version figee ; informatif : un echec est signale sans bloquer l'installeur
+      - name: pluginval (VST3, niveau 5)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip -OutFile pv.zip
+          Expand-Archive pv.zip -DestinationPath pv
+          .\pv\pluginval.exe --strictness-level 5 --skip-gui-tests --validate "build\vck_artefacts\Release\VST3\vck.vst3"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Installer
         shell: pwsh
@@ -34,7 +47,8 @@ jobs:
           path: packaging/windows/output/*.exe
 
   macos:
-    runs-on: macos-latest
+    # macos-latest n'a pas trouve de runner sur ravenn (7 dec. 2026) : runner Intel standard, binaire universel quand meme
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v5
 
@@ -42,10 +56,20 @@ jobs:
         run: cmake -B build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release
 
       - name: Build
-        run: cmake --build build --target vck_VST3 vck_AU vck_Standalone vckTest --parallel 4
+        run: cmake --build build --target vck_VST3 vck_AU vck_Standalone vckTest vckRtCheck --parallel 4
 
       - name: Tests
         run: build/vckTest_artefacts/Release/vckTest
+
+      - name: Allocations sur le thread audio
+        run: build/vckRtCheck_artefacts/Release/vckRtCheck
+
+      - name: pluginval (VST3 + AU, niveau 5)
+        continue-on-error: true
+        run: |
+          curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          unzip -q pv.zip -d pv
+          pv/pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --skip-gui-tests --validate build/vck_artefacts/Release/VST3/vck.vst3
 
       - name: Package
         run: |
@@ -61,7 +85,7 @@ jobs:
 
       - name: Validation Audio Unit (auval)
         run: |
-          sudo installer -pkg dist/vck-1.2.0-macos.pkg -target /
+          sudo installer -pkg "$(ls dist/vck-*-macos.pkg | head -1)" -target /
           killall -9 AudioComponentRegistrar || true
           auval -v aumf Vckv Vckd
 

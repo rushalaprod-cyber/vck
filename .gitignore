@@ -8,3 +8,4 @@ packaging/windows/output/
 *.user
 .vs/
 __pycache__/
+build-debug/

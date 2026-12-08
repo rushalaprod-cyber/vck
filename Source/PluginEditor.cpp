@@ -1,5 +1,4 @@
 #include "PluginEditor.h"
-#include <BinaryData.h>
 #ifndef JucePlugin_VersionString
  #define JucePlugin_VersionString "dev"
 #endif
@@ -11,112 +10,116 @@ namespace
 {
     juce::String T (const char* s) { return juce::String::fromUTF8 (s); }
     enum Page { pgVocoder = 0, pgCarrier, pgAuto, pgDoubler, pgEffects, numPages };
+    const char* tabNames[numPages] = { "vocoder", "carrier", "auto", "doubler", "effects" };
+    constexpr int pgAlways = -1;
+    const char* docUrl = "https://github.com/rushalaprod-cyber/vck#readme";
 }
 
 VckEditor::VckEditor (VckProcessor& p)
     : AudioProcessorEditor (p), proc (p),
       // ---- VOCODER
       bands (p.apvts, "bands", ui::violet, T ("Nombre de bandes : peu = robot rétro, beaucoup = voix précise et intelligible. Le changement se fait en fondu, sans clic.")),
-      loFreq (p.apvts, "loFreq", "LOW", ui::violet, T ("Fréquence de la bande la plus grave.")),
-      hiFreq (p.apvts, "hiFreq", "HIGH", ui::violet, T ("Fréquence de la bande la plus aiguë.")),
-      sharp (p.apvts, "sharp", "SHARP", ui::violet, T ("Finesse des bandes : bas = doux et fondu, haut = précis et métallique.")),
-      spread (p.apvts, "spread", "SPREAD", ui::violet, T ("Bandes alternées gauche / droite : un robot en stéréo.")),
-      inGain (p.apvts, "inGain", "INPUT", ui::cyan, T ("Niveau de la voix qui entre dans vck (règle le gate et la détection).")),
-      gate (p.apvts, "gate", "GATE", ui::cyan, T ("Seuil du gate (avec hystérésis et maintien : il ne hache jamais la voix).")),
-      attack (p.apvts, "attack", "ATTACK", ui::cyan, T ("Vitesse de réaction du robot aux syllabes.")),
-      release (p.apvts, "release", "RELEASE", ui::cyan, T ("Durée de retombée : court = haché et robotique, long = lié et fluide.")),
-      formant (p.apvts, "formant", "FORMANT", ui::pink, T ("Déplace les formants : + = voix plus petite, - = voix plus grosse, sans changer la note.")),
-      bright (p.apvts, "bright", "BRIGHT", ui::pink, T ("Brillance : remonte les aigus de la voix pour plus d'intelligibilité.")),
-      character (p.apvts, "character", "CHARACTER", ui::pink, T ("0 = intelligibilité maximale. Plus haut = on entend davantage le timbre de la porteuse (onde, synthé).")),
-      sibil (p.apvts, "sibil", "CONSONNES", ui::pink, T ("Laisse passer les consonnes (s, ch, t, f) de ta voix.")),
-      breath (p.apvts, "breath", "SOUFFLE", ui::pink, T ("Souffle ajouté à la porteuse sur les consonnes : des « s » naturels plutôt que buzzés.")),
-      freeze (p.apvts, "freeze", "FREEZE", ui::cyan, T ("Fige la voyelle en cours.")),
+      loFreq (p.apvts, "loFreq", "LOW", T ("Fréquence de la bande la plus grave.")),
+      hiFreq (p.apvts, "hiFreq", "HIGH", T ("Fréquence de la bande la plus aiguë.")),
+      sharp (p.apvts, "sharp", "SHARP", T ("Finesse des bandes : bas = doux et fondu, haut = précis et métallique.")),
+      spread (p.apvts, "spread", "SPREAD", T ("Bandes alternées gauche / droite : un robot en stéréo.")),
+      inGain (p.apvts, "inGain", "INPUT", T ("Niveau de la voix qui entre dans vck (règle le gate et la détection).")),
+      gate (p.apvts, "gate", "GATE", T ("Seuil du gate (avec hystérésis et maintien : il ne hache jamais la voix).")),
+      attack (p.apvts, "attack", "ATTACK", T ("Vitesse de réaction du robot aux syllabes.")),
+      release (p.apvts, "release", "RELEASE", T ("Durée de retombée : court = haché et robotique, long = lié et fluide.")),
+      formant (p.apvts, "formant", "FORMANT", T ("Déplace les formants : + = voix plus petite, - = voix plus grosse, sans changer la note.")),
+      bright (p.apvts, "bright", "BRIGHT", T ("Brillance : remonte les aigus de la voix pour plus d'intelligibilité.")),
+      character (p.apvts, "character", "CHARACTER", T ("0 = intelligibilité maximale. Plus haut = on entend davantage le timbre de la porteuse (onde, synthé).")),
+      sibil (p.apvts, "sibil", "CONSONNES", T ("Laisse passer les consonnes (s, ch, t, f) de ta voix.")),
+      breath (p.apvts, "breath", "SOUFFLE", T ("Souffle ajouté à la porteuse sur les consonnes : des « s » naturels plutôt que buzzés.")),
+      freeze (p.apvts, "freeze", "FREEZE", T ("Fige la voyelle en cours.")),
       bankView (p),
       // ---- CARRIER
       wave (p.apvts, "wave", ui::cyan, T ("SAW classique, SQUARE creux, PULSE nasal, SUPER large, BUZZ robot dur, NOISE chuchoté.")),
       mode (p.apvts, "mode", ui::cyan, T ("POLY = accords, MONO = une note (glide toujours), LEGATO = glide sur les notes liées (talkbox).")),
       octave (p.apvts, "octave", ui::cyan, T ("Octave de la porteuse.")),
-      unison (p.apvts, "unison", "UNISON", ui::cyan, T ("Oscillateurs par note : épaissit le son.")),
-      detune (p.apvts, "detune", "DETUNE", ui::cyan, T ("Écart entre les oscillateurs de l'unisson.")),
-      sub (p.apvts, "sub", "SUB", ui::cyan, T ("Oscillateur une octave en dessous : plus de corps.")),
-      noise (p.apvts, "noise", "NOISE", ui::cyan, T ("Souffle permanent dans la porteuse.")),
-      glide (p.apvts, "glide", "GLIDE", ui::cyan, T ("Glissement entre les notes.")),
-      vibrato (p.apvts, "vibrato", "VIBRATO", ui::cyan, T ("Vibrato naturel, qui arrive après l'attaque.")),
-      vibRate (p.apvts, "vibRate", "VIB RATE", ui::cyan, T ("Vitesse du vibrato.")),
-      velSens (p.apvts, "velSens", "VELOCITY", ui::cyan, T ("Sensibilité à la vélocité MIDI.")),
-      envA (p.apvts, "envA", "ENV ATT", ui::pink, T ("Attaque des notes.")),
-      envR (p.apvts, "envR", "ENV REL", ui::pink, T ("Relâchement des notes.")),
-      bendRange (p.apvts, "bendRange", "BEND", ui::pink, T ("Amplitude du pitch bend (demi-tons).")),
+      unison (p.apvts, "unison", "UNISON", T ("Oscillateurs par note : épaissit le son.")),
+      detune (p.apvts, "detune", "DETUNE", T ("Écart entre les oscillateurs de l'unisson.")),
+      sub (p.apvts, "sub", "SUB", T ("Oscillateur une octave en dessous : plus de corps.")),
+      noise (p.apvts, "noise", "NOISE", T ("Souffle permanent dans la porteuse.")),
+      glide (p.apvts, "glide", "GLIDE", T ("Glissement entre les notes.")),
+      vibrato (p.apvts, "vibrato", "VIBRATO", T ("Vibrato naturel, qui arrive après l'attaque.")),
+      vibRate (p.apvts, "vibRate", "VIB RATE", T ("Vitesse du vibrato.")),
+      velSens (p.apvts, "velSens", "VELOCITY", T ("Sensibilité à la vélocité MIDI.")),
+      envA (p.apvts, "envA", "ENV ATT", T ("Attaque des notes.")),
+      envR (p.apvts, "envR", "ENV REL", T ("Relâchement des notes.")),
+      bendRange (p.apvts, "bendRange", "BEND", T ("Amplitude du pitch bend (demi-tons).")),
       // ---- AUTO
       key (p.apvts, "key", ui::green, T ("Tonalité du morceau. Jamais changée par un preset.")),
       voiceRange (p.apvts, "voiceRange", ui::green, T ("Tessiture de ta voix : évite les erreurs d'octave. LARGE = tout.")),
       harmony (p.apvts, "harmony", ui::green, T ("Harmonies ajoutées automatiquement, dans la gamme.")),
       scale (p.apvts, "scale", T ("Gamme du morceau (jamais changée par un preset). LIBRE = suit ta voix exactement.")),
-      drone (p.apvts, "drone", "DRONE", ui::green, T ("Robot monotone : la porteuse reste sur la tonique, quelle que soit la note chantée.")),
-      retune (p.apvts, "retune", "RETUNE", ui::green, T ("Vitesse de correction : 0 = autotune dur, plus haut = plus naturel.")),
-      humanize (p.apvts, "humanize", "HUMANIZE", ui::green, T ("Garde une partie des nuances de ta voix (vibrato, attaques) autour de la note corrigée.")),
-      tracking (p.apvts, "tracking", "TRACKING", ui::green, T ("Sensibilité de la détection : bas = sûr (voix nette), haut = suit aussi les voix soufflées.")),
-      hold (p.apvts, "hold", "HOLD", ui::green, T ("Temps pendant lequel la note tient quand ta voix s'arrête ou devient une consonne.")),
-      harmLevel (p.apvts, "harmLevel", "LEVEL", ui::green, T ("Niveau des harmonies par rapport à la voix principale.")),
-      harmWidth (p.apvts, "harmWidth", "WIDTH", ui::green, T ("Largeur stéréo des harmonies : 0 = au centre, 100 % = écartées à gauche et à droite.")),
-      autoTrans (p.apvts, "autoTrans", "TRANSP.", ui::green, T ("Transpose le robot (demi-tons) par rapport à ta voix.")),
+      drone (p.apvts, "drone", "DRONE", T ("Robot monotone : la porteuse reste sur la tonique, quelle que soit la note chantée.")),
+      retune (p.apvts, "retune", "RETUNE", T ("Vitesse de correction : 0 = autotune dur, plus haut = plus naturel.")),
+      humanize (p.apvts, "humanize", "HUMANIZE", T ("Garde une partie des nuances de ta voix (vibrato, attaques) autour de la note corrigée.")),
+      tracking (p.apvts, "tracking", "TRACKING", T ("Sensibilité de la détection : bas = sûr (voix nette), haut = suit aussi les voix soufflées.")),
+      hold (p.apvts, "hold", "HOLD", T ("Temps pendant lequel la note tient quand ta voix s'arrête ou devient une consonne.")),
+      harmLevel (p.apvts, "harmLevel", "LEVEL", T ("Niveau des harmonies par rapport à la voix principale.")),
+      harmWidth (p.apvts, "harmWidth", "WIDTH", T ("Largeur stéréo des harmonies : 0 = au centre, 100 % = écartées à gauche et à droite.")),
+      autoTrans (p.apvts, "autoTrans", "TRANSP.", T ("Transpose le robot (demi-tons) par rapport à ta voix.")),
       pitchGraph (p),
       // ---- DOUBLER
       dblVoices (p.apvts, "dblVoices", ui::violet, T ("Doubleur façon Waves Doubler : 2 ou 4 voix.")),
-      dblLink (p.apvts, "dblLink", "LINK", ui::violet, T ("LINK : quand tu tournes un réglage d'une voix, les autres voix suivent dans la même proportion (les écarts gauche / droite et + / - sont gardés).")),
-      dblMix (p.apvts, "dblMix", "MIX", ui::violet, T ("Niveau des voix doublées.")),
-      dblDirect (p.apvts, "dblDirect", "DIRECT", ui::violet, T ("Niveau du son direct (non doublé).")),
-      dblWidth (p.apvts, "dblWidth", "WIDTH", ui::violet, T ("Largeur des voix doublées. Au-delà de 100 % : encore plus large (M/S).")),
-      dblDetune (p.apvts, "dblDetune", "DETUNE x", ui::violet, T ("Multiplie le désaccord de toutes les voix.")),
-      dblDelay (p.apvts, "dblDelay", "DELAY x", ui::violet, T ("Multiplie le retard de toutes les voix.")),
-      dblDrift (p.apvts, "dblDrift", "DRIFT", ui::violet, T ("Dérive naturelle de hauteur et de placement (comme un vrai double).")),
-      dblRate (p.apvts, "dblRate", "RATE", ui::violet, T ("Vitesse de la dérive.")),
-      dblHpf (p.apvts, "dblHpf", "HPF", ui::violet, T ("Coupe-bas des voix doublées.")),
-      dblLpf (p.apvts, "dblLpf", "LPF", ui::violet, T ("Coupe-haut des voix doublées.")),
+      dblLink (p.apvts, "dblLink", "LINK", T ("LINK : quand tu tournes un réglage d'une voix, les autres voix suivent dans la même proportion (les écarts gauche / droite et + / - sont gardés).")),
+      dblMix (p.apvts, "dblMix", "MIX", T ("Niveau des voix doublées.")),
+      dblDirect (p.apvts, "dblDirect", "DIRECT", T ("Niveau du son direct (non doublé).")),
+      dblWidth (p.apvts, "dblWidth", "WIDTH", T ("Largeur des voix doublées. Au-delà de 100 % : encore plus large (M/S).")),
+      dblDetune (p.apvts, "dblDetune", "DETUNE x", T ("Multiplie le désaccord de toutes les voix.")),
+      dblDelay (p.apvts, "dblDelay", "DELAY x", T ("Multiplie le retard de toutes les voix.")),
+      dblDrift (p.apvts, "dblDrift", "DRIFT", T ("Dérive naturelle de hauteur et de placement (comme un vrai double).")),
+      dblRate (p.apvts, "dblRate", "RATE", T ("Vitesse de la dérive.")),
+      dblHpf (p.apvts, "dblHpf", "HPF", T ("Coupe-bas des voix doublées.")),
+      dblLpf (p.apvts, "dblLpf", "LPF", T ("Coupe-haut des voix doublées.")),
       // ---- EFFECTS
-      drive (p.apvts, "drive", "DRIVE", ui::pink, T ("Saturation à lampe, anti-repliement.")),
-      lowCut (p.apvts, "lowCut", "LOW CUT", ui::pink, T ("Coupe-bas de sortie.")),
-      highCut (p.apvts, "highCut", "HIGH CUT", ui::pink, T ("Coupe-haut de sortie.")),
-      comp (p.apvts, "comp", "COMP", ui::pink, T ("Compresseur un bouton : resserre et densifie le robot.")),
-      ensemble (p.apvts, "ensemble", "ENSEMBLE", ui::cyan, T ("Chorus des string machines : le son vocoder des années 80.")),
-      ensRate (p.apvts, "ensRate", "ENS RATE", ui::cyan, T ("Vitesse de l'ensemble.")),
-      phaser (p.apvts, "phaser", "PHASER", ui::cyan, T ("Phaser 6 étages stéréo.")),
-      phRate (p.apvts, "phRate", "PH RATE", ui::cyan, T ("Vitesse du phaser.")),
-      phDepth (p.apvts, "phDepth", "PH DEPTH", ui::cyan, T ("Profondeur du phaser.")),
-      delayMix (p.apvts, "delayMix", "MIX", ui::violet, T ("Délai calé sur le BPM.")),
-      delayFb (p.apvts, "delayFb", "FEEDBACK", ui::violet, T ("Répétitions du délai.")),
-      delayTone (p.apvts, "delayTone", "TONE", ui::violet, T ("Couleur des répétitions (plus sombre à gauche).")),
-      reverb (p.apvts, "reverb", "MIX", ui::green, T ("Réverbération.")),
-      revSize (p.apvts, "revSize", "SIZE", ui::green, T ("Taille de la pièce.")),
-      revPre (p.apvts, "revPre", "PRE-DELAY", ui::green, T ("Pré-délai : sépare la voix de la réverbe.")),
-      revDamp (p.apvts, "revDamp", "DAMP", ui::green, T ("Amortissement des aigus de la réverbe.")),
-      revWidth (p.apvts, "revWidth", "WIDTH", ui::green, T ("Largeur stéréo de la réverbe.")),
+      drive (p.apvts, "drive", "DRIVE", T ("Saturation à lampe, anti-repliement.")),
+      lowCut (p.apvts, "lowCut", "LOW CUT", T ("Coupe-bas de sortie.")),
+      highCut (p.apvts, "highCut", "HIGH CUT", T ("Coupe-haut de sortie.")),
+      comp (p.apvts, "comp", "COMP", T ("Compresseur un bouton : resserre et densifie le robot.")),
+      ensemble (p.apvts, "ensemble", "ENSEMBLE", T ("Chorus des string machines : le son vocoder des années 80.")),
+      ensRate (p.apvts, "ensRate", "ENS RATE", T ("Vitesse de l'ensemble.")),
+      phaser (p.apvts, "phaser", "PHASER", T ("Phaser 6 étages stéréo.")),
+      phRate (p.apvts, "phRate", "PH RATE", T ("Vitesse du phaser.")),
+      phDepth (p.apvts, "phDepth", "PH DEPTH", T ("Profondeur du phaser.")),
+      delayMix (p.apvts, "delayMix", "MIX", T ("Délai calé sur le BPM.")),
+      delayFb (p.apvts, "delayFb", "FEEDBACK", T ("Répétitions du délai.")),
+      delayTone (p.apvts, "delayTone", "TONE", T ("Couleur des répétitions (plus sombre à gauche).")),
+      reverb (p.apvts, "reverb", "MIX", T ("Réverbération.")),
+      revSize (p.apvts, "revSize", "SIZE", T ("Taille de la pièce.")),
+      revPre (p.apvts, "revPre", "PRE-DELAY", T ("Pré-délai : sépare la voix de la réverbe.")),
+      revDamp (p.apvts, "revDamp", "DAMP", T ("Amortissement des aigus de la réverbe.")),
+      revWidth (p.apvts, "revWidth", "WIDTH", T ("Largeur stéréo de la réverbe.")),
       delayTime (p.apvts, "delayTime", T ("Division du délai, calée sur le BPM.")),
-      pingPong (p.apvts, "pingPong", "PING-PONG", ui::violet, T ("Répétitions alternées gauche / droite.")),
+      pingPong (p.apvts, "pingPong", "PING-PONG", T ("Répétitions alternées gauche / droite.")),
       // ---- OUTPUT
       source (p.apvts, "source", ui::cyan, T ("Ce qui joue les notes du robot. MIDI : clavier ou fichier .mid (sans note, vck suit ta voix tout seul). AUTO : suit ta voix. SIDECHAIN : un synthé externe."),
               juce::StringArray { "MIDI", "AUTO", "SIDECHAIN" }),
-      robot (p.apvts, "robot", "ROBOT", ui::red, T ("Niveau du robot (vocoder).")),
-      voice (p.apvts, "voice", "VOIX", ui::red, T ("Ta voix d'origine sous le robot (doublée si le doubleur est actif).")),
-      width (p.apvts, "width", "WIDTH", ui::red, T ("Largeur stéréo globale.")),
-      output (p.apvts, "output", "OUTPUT", ui::red, T ("Volume de sortie (limiteur transparent intégré).")),
+      robot (p.apvts, "robot", "ROBOT", T ("Niveau du robot (vocoder).")),
+      voice (p.apvts, "voice", "VOIX", T ("Ta voix d'origine sous le robot (doublée si le doubleur est actif).")),
+      width (p.apvts, "width", "WIDTH", T ("Largeur stéréo globale.")),
+      output (p.apvts, "output", "OUTPUT", T ("Volume de sortie (limiteur transparent intégré).")),
       // ---- MIDI
       roll (p),
-      clipOn (p.apvts, "clipOn", "PLAY", ui::pink, T ("Joue le clip MIDI importé.")),
-      loop (p.apvts, "loop", "LOOP", ui::pink, T ("Boucle le clip MIDI.")),
+      clipOn (p.apvts, "clipOn", "PLAY", T ("Joue le clip MIDI importé.")),
+      loop (p.apvts, "loop", "LOOP", T ("Boucle le clip MIDI.")),
       sync (p.apvts, "sync", ui::pink, T ("HOST : suit la lecture et le BPM du DAW. FREE : tourne au BPM réglé.")),
       rate (p.apvts, "rate", ui::pink, T ("Vitesse du clip : moitié, normale, double.")),
-      bpm (p.apvts, "bpm", T ("BPM en mode FREE (ou sans DAW). Glisse pour changer, double-clic = 120.")),
-      transpose (p.apvts, "transpose", T ("Transposition du clip MIDI en demi-tons.")),
-      clipGate (p.apvts, "clipGate", T ("GATE : longueur jouée de chaque note du clip. 100 % = comme écrite, moins = plus piqué, plus = plus lié.")),
+      bpm (p.apvts, "bpm", "bpm", T ("BPM en mode FREE (ou sans DAW). Glisse pour changer, double-clic = 120.")),
+      transpose (p.apvts, "transpose", "transp.", T ("Transposition du clip MIDI en demi-tons.")),
+      clipGate (p.apvts, "clipGate", "gate", T ("GATE : longueur jouée de chaque note du clip. 100 % = comme écrite, moins = plus piqué, plus = plus lié.")),
       voiceView (p),
-      noLatency (p.apvts, "noLatency", "NO LATENCY", ui::cyan, T ("Coupé : mode HQ (17 ms compensés par le DAW) — la hauteur est détectée en avance et le limiteur anticipe. Allumé : zéro latence pour chanter en direct.")),
-      bypass (p.apvts, "bypass", "BYPASS", ui::red, T ("Écoute le son d'origine (aligné sur la latence).")),
-      browser (p)
+      noLatency (p.apvts, "noLatency", "NO LATENCY", T ("Coupé : mode HQ (17 ms compensés par le DAW) — la hauteur est détectée en avance et le limiteur anticipe. Allumé : zéro latence pour chanter en direct.")),
+      bypass (p.apvts, "bypass", "BYPASS", T ("Écoute le son d'origine (aligné sur la latence).")),
+      browser (p),
+      about (p)
 {
+    venom::loadLook();
     setLookAndFeel (&lnf);
-    ravenImg = juce::ImageCache::getFromMemory (BinaryData::raven_png, BinaryData::raven_pngSize);
-    coverImg = juce::ImageCache::getFromMemory (BinaryData::cover_jpg, BinaryData::cover_jpgSize);
+    loadSettings();
 
     key.setColumns (12);
     dblVoices.setColumns (1);
@@ -126,13 +129,13 @@ VckEditor::VckEditor (VckProcessor& p)
     for (int i = 0; i < 4; ++i)
     {
         const juce::String n (i + 1);
-        dblVoiceKnobs.add (new NeonKnob (p.apvts, "dblDelay" + n, "DELAY", ui::violet, T ("Retard de cette voix.")));
-        dblVoiceKnobs.add (new NeonKnob (p.apvts, "dblDetune" + n, "DETUNE", ui::cyan, T ("Désaccord de cette voix (cents, + ou -).")));
-        dblVoiceKnobs.add (new NeonKnob (p.apvts, "dblPan" + n, "PAN", ui::pink, T ("Placement de cette voix.")));
-        dblVoiceKnobs.add (new NeonKnob (p.apvts, "dblGain" + n, "GAIN", ui::red, T ("Niveau de cette voix.")));
+        dblVoiceKnobs.add (new Knob (p.apvts, "dblDelay" + n, "delay", T ("Retard de cette voix.")));
+        dblVoiceKnobs.add (new Knob (p.apvts, "dblDetune" + n, "detune", T ("Désaccord de cette voix (cents, + ou -).")));
+        dblVoiceKnobs.add (new Knob (p.apvts, "dblPan" + n, "pan", T ("Placement de cette voix.")));
+        dblVoiceKnobs.add (new Knob (p.apvts, "dblGain" + n, "gain", T ("Niveau de cette voix.")));
     }
 
-    // ---- placement par page (-1 = toujours visible)
+    // ---- placement par page (pgAlways = toujours visible)
     for (juce::Component* c : std::initializer_list<juce::Component*> { &bands, &loFreq, &hiFreq, &sharp, &spread, &inGain, &gate, &attack, &release,
                                                                          &formant, &bright, &character, &sibil, &breath, &freeze, &bankView })
         place (*c, pgVocoder);
@@ -153,64 +156,68 @@ VckEditor::VckEditor (VckProcessor& p)
     for (juce::Component* c : std::initializer_list<juce::Component*> { &source, &robot, &voice, &width, &output, &roll, &importMidiBtn, &clearMidiBtn, &editMidiBtn, &clipGate,
                                                                          &clipOn, &loop, &sync, &rate, &bpm, &transpose, &voiceView,
                                                                          &noLatency, &bypass, &undoBtn, &redoBtn, &resetBtn, &prevBtn, &nextBtn,
-                                                                         &saveBtn, &folderBtn, &importBtn, &copyBtn, &presetNameBtn })
+                                                                         &saveBtn, &copyBtn, &presetNameBtn, &menuBtn, &help })
         addAndMakeVisible (c);
 
     // ---- MIDI
-    importMidiBtn.setButtonText ("IMPORT MIDI");
-    clearMidiBtn.setButtonText ("CLEAR");
-    for (auto* b : { &importMidiBtn, &clearMidiBtn }) b->setColour (juce::TextButton::buttonOnColourId, ui::pink);
+    importMidiBtn.setButtonText ("import midi");
+    clearMidiBtn.setButtonText ("clear");
     importMidiBtn.setTooltip (T ("Charge un fichier .mid : la mélodie / les accords joueront le robot, calés sur le tempo."));
     clearMidiBtn.setTooltip (T ("Retire le clip MIDI."));
     importMidiBtn.onClick = [this] { importMidi(); };
-    editMidiBtn.setButtonText ("EDIT");
-    editMidiBtn.setColour (juce::TextButton::buttonOnColourId, ui::pink);
+    editMidiBtn.setButtonText ("edit");
     editMidiBtn.setTooltip (T ("Ouvre le piano roll : écris, déplace, allonge les notes, change la longueur de la boucle. Tout reste calé sur le BPM."));
     editMidiBtn.onClick = [this] { openClipEditor(); };
     roll.onClick = [this] { openClipEditor(); };
     roll.setTooltip (T ("Clic : ouvre le piano roll. Glisse un .mid ici pour l'importer."));
+    roll.getProperties().set ("title", "clip midi");
     clearMidiBtn.onClick = [this] { proc.clearMidi(); };
 
-    // ---- en-tete (comme ravenn)
-    undoBtn.setButtonText ("UNDO");
-    undoBtn.setTooltip (T ("Annuler (undo)"));
+    // ---- barre du haut (positions de ravenn)
+    undoBtn.getProperties().set ("icon", "undo");
+    undoBtn.setTooltip (T ("Annuler le dernier réglage."));
+    undoBtn.getProperties().set ("title", "undo");
     undoBtn.onClick = [this] { proc.undo.undo(); };
-    redoBtn.setButtonText ("REDO");
-    redoBtn.setTooltip (T ("Rétablir (redo)"));
+    redoBtn.getProperties().set ("icon", "redo");
+    redoBtn.setTooltip (T ("Rétablir le réglage annulé."));
+    redoBtn.getProperties().set ("title", "redo");
     redoBtn.onClick = [this] { proc.undo.redo(); };
-    resetBtn.setButtonText ("RESET");
-    resetBtn.setTooltip (T ("Remet tous les paramètres par défaut (la gamme reste). Annulable avec UNDO, refaisable avec REDO."));
+    resetBtn.setButtonText ("reset");
+    resetBtn.setTooltip (T ("Remet tous les paramètres par défaut (la gamme reste). Annulable avec undo."));
     resetBtn.onClick = [this] { proc.resetAllParameters(); };
+    prevBtn.setTooltip (T ("Preset précédent."));
+    nextBtn.setTooltip (T ("Preset suivant."));
     prevBtn.onClick = [this] { proc.presets.previous(); };
     nextBtn.onClick = [this] { proc.presets.next(); };
+    saveBtn.setTooltip (T ("Sauve le réglage actuel comme preset utilisateur."));
     saveBtn.onClick = [this] { savePreset(); };
-    folderBtn.setButtonText ("DOSSIER");
-    folderBtn.setTooltip (T ("Ouvre le dossier des presets (Documents/vck/Presets)"));
-    folderBtn.onClick = [this] { proc.presets.openFolder(); };
-    importBtn.setButtonText ("IMPORT");
-    importBtn.setTooltip (T ("Importe des fichiers .preset (copiés dans ton dossier de presets)"));
-    importBtn.onClick = [this] { importPresets(); };
-    presetNameBtn.setTooltip (T ("Ouvre la page des presets"));
-    presetNameBtn.onClick = [this] { if (clipPage != nullptr) clipPage->setVisible (false); showBrowser (! browser.isVisible()); };
+    presetNameBtn.setTooltip (T ("Ouvre la page des presets (catégories, recherche, import / export)."));
+    presetNameBtn.getProperties().set ("title", "preset");
+    presetNameBtn.onClick = [this] { if (clipPage != nullptr) clipPage->setVisible (false); showAbout (false); showBrowser (! browser.isVisible()); };
+    menuBtn.setButtonText (T ("⋯"));
+    menuBtn.setTooltip (T ("Menu : presets, taille de la fenêtre, look, aide, documentation, à propos."));
+    menuBtn.getProperties().set ("title", "menu");
+    menuBtn.onClick = [this] { showMainMenu(); };
     for (int i = 0; i < 4; ++i)
     {
-        auto* b = slotBtns.add (new juce::TextButton (juce::String::charToString ((juce::juce_wchar) ('A' + i))));
-        b->setColour (juce::TextButton::buttonOnColourId, ui::cyan);
-        b->setTooltip (T ("Slots de comparaison A / B / C / D : chaque slot garde ses propres réglages."));
+        auto* b = slotBtns.add (new juce::TextButton (juce::String::charToString ((juce::juce_wchar) ('a' + i))));
+        b->setTooltip (T ("Slots de comparaison A / B / C / D : chaque slot garde ses propres réglages (sauvés avec le projet)."));
+        b->getProperties().set ("title", "slot " + juce::String::charToString ((juce::juce_wchar) ('a' + i)));
         b->onClick = [this, i] { proc.selectSlot (i); };
         addAndMakeVisible (b);
     }
     copyBtn.setButtonText (T ("→"));
-    copyBtn.setTooltip (T ("Copie les réglages actuels dans un autre slot"));
+    copyBtn.setTooltip (T ("Copie les réglages actuels dans un autre slot."));
+    copyBtn.getProperties().set ("title", "copier le slot");
     copyBtn.onClick = [this]
     {
         const int cur = proc.getABSlot();
         juce::PopupMenu m;
-        m.addSectionHeader (T ("Copier ") + juce::String::charToString ((juce::juce_wchar) ('A' + cur)) + T (" vers…"));
+        m.addSectionHeader (T ("copier ") + juce::String::charToString ((juce::juce_wchar) ('a' + cur)) + T (" vers…"));
         for (int i = 0; i < 4; ++i)
-            if (i != cur) m.addItem (i + 1, juce::String::charToString ((juce::juce_wchar) ('A' + i)) + (proc.slotHasState (i) ? T ("  (remplace)") : juce::String()));
+            if (i != cur) m.addItem (i + 1, juce::String::charToString ((juce::juce_wchar) ('a' + i)) + (proc.slotHasState (i) ? T ("  (remplace)") : juce::String()));
         m.addSeparator();
-        m.addItem (10, T ("Tous les autres slots"));
+        m.addItem (10, T ("tous les autres slots"));
         juce::Component::SafePointer<VckEditor> safe (this);
         m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&copyBtn), [safe, cur] (int r)
         {
@@ -220,13 +227,11 @@ VckEditor::VckEditor (VckProcessor& p)
         });
     };
 
-    // ---- onglets
-    const char* tabNames[numPages] = { "VOCODER", "CARRIER", "AUTO", "DOUBLER", "EFFECTS" };
+    // ---- onglets (en bas, comme ravenn)
     for (int i = 0; i < numPages; ++i)
     {
         auto* t = tabs.add (new juce::TextButton (tabNames[i]));
         t->getProperties().set ("tab", true);
-        t->setColour (juce::TextButton::buttonOnColourId, ui::violet);
         t->onClick = [this, i] { setPage (i); };
         addAndMakeVisible (t);
     }
@@ -242,38 +247,289 @@ VckEditor::VckEditor (VckProcessor& p)
     browser.onClose = [this] { browser.setVisible (false); };
     browser.onSave = [this] { savePreset(); };
     browser.onImport = [this] { importPresets(); };
-    browser.onExport = [this]
-    {
-        chooser = std::make_unique<juce::FileChooser> (T ("Exporter le preset"),
-                      juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile (proc.presets.getCurrent() + ".preset"), "*.preset");
-        juce::Component::SafePointer<VckEditor> safe (this);
-        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
-                              [safe] (const juce::FileChooser& fc)
-        {
-            if (safe == nullptr) return;
-            auto f = fc.getResult();
-            if (f == juce::File()) return;
-            if (auto xml = safe->proc.apvts.copyState().createXml()) xml->writeTo (f.withFileExtension (".preset"));
-        });
-    };
+    browser.onExport = [this] { exportPreset(); };
+    browser.onMessage = [this] (const juce::String& m) { refreshPresets(); showMessage (m); };
 
+    // ---- a propos
+    addChildComponent (about);
+    about.onClose = [this] { showAbout (false); };
+
+    // aide au survol : l'editeur ecoute la souris de tous ses enfants
+    addMouseListener (this, true);
+
+    setupSkin();
+
+    // ---- taille : celle du projet, sinon celle du hub, sinon celle choisie sur cette machine, sinon 75 %
+    // (lue avant setResizeLimits : celui-ci redimensionne deja la fenetre vide, ce qui ecraserait la taille du projet)
+    int w = proc.editorWidth.load();
+    if (w <= 0) w = skin.windowSize (0, 0).getWidth();
+    if (w <= 0) w = defaultWidth;
+    const auto sz = validSize (w);
     setResizable (true, true);
-    if (auto* c = getConstrainer())
-    {
-        c->setFixedAspectRatio (baseW / baseH);
-        c->setSizeLimits ((int) (baseW * 0.6f), (int) (baseH * 0.6f), (int) (baseW * 1.6f), (int) (baseH * 1.6f));
-    }
-    setSize ((int) (baseW * 0.88f), (int) (baseH * 0.88f));
+    const auto mn = sizeForScale (minScale), mx = sizeForScale (maxScale);
+    setResizeLimits (mn.getWidth(), mn.getHeight(), mx.getWidth(), mx.getHeight());
+    getConstrainer()->setFixedAspectRatio ((double) baseW / (double) baseH);
+    setSize (sz.getWidth(), sz.getHeight());
+    sizeReady = true;
+
+    applyColours();
     setPage (pgVocoder);
     refreshPresets();
+    showHelpDefault();
     startTimerHz (15);
 }
 
-VckEditor::~VckEditor() { setLookAndFeel (nullptr); }
+VckEditor::~VckEditor()
+{
+    stopTimer();
+    removeMouseListener (this);
+    setLookAndFeel (nullptr);
+}
+
+//==============================================================================
+// Taille de la fenetre
+juce::Rectangle<int> VckEditor::sizeForScale (float scale)
+{
+    scale = juce::jlimit (minScale, maxScale, scale);
+    return { juce::roundToInt (baseW * scale), juce::roundToInt (baseH * scale) };
+}
+
+juce::Rectangle<int> VckEditor::validSize (int width)
+{
+    // largeur inconnue ou hors limites (ancienne version, fichier abime) -> taille par defaut
+    float scale = width > 0 ? (float) width / baseW : defaultScale;
+    if (! std::isfinite (scale) || scale < minScale - 0.001f || scale > maxScale + 0.001f) scale = defaultScale;
+    // jamais plus grand que l'ecran principal (marge pour la barre du DAW)
+    if (auto* d = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
+    {
+        const auto area = d->userArea;
+        if (area.getWidth() > 0 && area.getHeight() > 0)
+        {
+            const float fit = juce::jmin ((float) area.getWidth() * 0.95f / baseW, (float) area.getHeight() * 0.85f / baseH);
+            scale = juce::jmax (minScale, juce::jmin (scale, fit));
+        }
+    }
+    return sizeForScale (scale);
+}
+
+void VckEditor::setScale (float scale)
+{
+    const auto r = sizeForScale (scale);
+    setSize (r.getWidth(), r.getHeight());
+}
+
+juce::File VckEditor::settingsFile()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("vck").getChildFile ("settings.xml");
+}
+
+void VckEditor::loadSettings()
+{
+    if (auto xml = juce::XmlDocument::parse (settingsFile()))
+    {
+        defaultWidth = xml->getIntAttribute ("windowWidth", 0);
+        helpEnabled = xml->getBoolAttribute ("help", true);
+    }
+    settingsLoaded = true;
+}
+
+void VckEditor::saveSettings()
+{
+    juce::XmlElement xml ("VCKSETTINGS");
+    xml.setAttribute ("windowWidth", defaultWidth);
+    xml.setAttribute ("help", helpEnabled);
+    settingsFile().getParentDirectory().createDirectory();
+    xml.writeTo (settingsFile());
+}
+
+//==============================================================================
+void VckEditor::setupSkin()
+{
+    using venom::u8;
+    skin.addColour ("accent", "Accent", venom::accent);
+    skin.addColour ("background", "Fond", venom::bg);
+    skin.addColour ("text", "Texte", venom::text);
+    skin.addFont ("main", "Police");
+
+    const juce::String hdr = u8 ("En-tête");
+    skin.registerControl (undoBtn, "header.undo", "Undo", hdr);
+    skin.registerControl (redoBtn, "header.redo", "Redo", hdr);
+    skin.registerControl (resetBtn, "header.reset", {}, hdr);
+    skin.registerControl (prevBtn, "header.prev", u8 ("Preset précédent"), hdr);
+    skin.registerControl (presetNameBtn, "header.preset", "Preset", hdr);
+    skin.registerControl (nextBtn, "header.next", "Preset suivant", hdr);
+    skin.registerControl (saveBtn, "header.save", {}, hdr);
+    skin.registerControl (noLatency, "header.noLatency", "No latency", hdr);
+    skin.registerControl (bypass, "header.bypass", "Bypass", hdr);
+    skin.registerControl (copyBtn, "header.copy", "Copier le slot", hdr);
+    skin.registerControl (menuBtn, "header.menu", "Menu", hdr, eco::canMove);
+    for (int i = 0; i < slotBtns.size(); ++i)
+        skin.registerControl (*slotBtns[i], "header.slot" + juce::String (i), "Slot " + juce::String::charToString ((juce::juce_wchar) ('A' + i)), hdr);
+
+    skin.registerControl (voiceView, "view.voice", "Vue de la voix", "Affichage", eco::canMove | eco::canHide);
+    skin.registerControl (roll, "view.midi", "Clip MIDI", "Affichage", eco::canMove | eco::canHide);
+    skin.registerControl (help, "footer.help", "Ligne d'aide", "Pied", eco::canMove | eco::canHide);
+    skin.registerControl (importMidiBtn, "midi.import", {}, "MIDI");
+    skin.registerControl (editMidiBtn, "midi.edit", {}, "MIDI");
+    skin.registerControl (clearMidiBtn, "midi.clear", {}, "MIDI");
+
+    // chaque controle : id p<page>.<parametre> (ou io.<parametre> pour ceux qui restent visibles)
+    auto idOf = [] (juce::Component* c) -> juce::String
+    {
+        if (auto* k = dynamic_cast<Knob*> (c)) return k->paramId;
+        return c->getComponentID();
+    };
+    const std::pair<juce::Component*, const char*> ids[] = {
+        { &bands, "bands" }, { &freeze, "freeze" }, { &bankView, "bankView" }, { &wave, "wave" }, { &mode, "mode" }, { &octave, "octave" },
+        { &key, "key" }, { &voiceRange, "voiceRange" }, { &harmony, "harmony" }, { &scale, "scale" }, { &drone, "drone" }, { &pitchGraph, "pitchGraph" },
+        { &dblVoices, "dblVoices" }, { &dblLink, "dblLink" }, { &delayTime, "delayTime" }, { &pingPong, "pingPong" },
+        { &source, "source" }, { &clipOn, "clipOn" }, { &loop, "loop" }, { &sync, "sync" }, { &rate, "rate" }, { &bpm, "bpm" },
+        { &transpose, "transpose" }, { &clipGate, "clipGate" } };
+    for (auto& [c, id] : ids) c->setComponentID (id);
+
+    std::vector<std::pair<juce::Component*, int>> all (pageOf.begin(), pageOf.end());
+    for (juce::Component* c : std::initializer_list<juce::Component*> { &source, &robot, &voice, &width, &output, &clipOn, &loop, &sync, &rate, &bpm, &transpose, &clipGate })
+        all.push_back ({ c, pgAlways });
+    for (auto& [c, pg] : all)
+    {
+        const auto pid = idOf (c);
+        if (pid.isEmpty()) continue;
+        juce::String label = c->getProperties()["title"].toString();
+        if (auto* k = dynamic_cast<Knob*> (c)) label = k->title;
+        if (auto* v = dynamic_cast<ValueBox*> (c)) label = v->title;
+        if (auto* pl = dynamic_cast<Pill*> (c)) label = pl->button.getButtonText();
+        if (label.isEmpty())
+            if (auto* prm = proc.apvts.getParameter (pid)) label = prm->getName (40);
+        if (label.isEmpty()) label = pid;
+        const bool isView = pid == "bankView" || pid == "pitchGraph";
+        const auto group = pg < 0 ? (pid.startsWith ("clip") || pid == "loop" || pid == "sync" || pid == "rate" || pid == "bpm" || pid == "transpose"
+                                        ? juce::String ("MIDI") : juce::String ("Sortie"))
+                                  : juce::String (tabNames[pg]).toUpperCase();
+        const auto key = (pg < 0 ? juce::String ("io") : "p" + juce::String (pg)) + "." + pid;
+        // les vues et les potards se deplacent / se masquent ; on ne renomme que les boutons
+        skin.registerControl (*c, key, label, group, isView || dynamic_cast<Knob*> (c) != nullptr ? (eco::canMove | eco::canHide) : eco::allFlags);
+    }
+    skin.onChange = [this] { applyColours(); };
+    skin.attach (*this);
+}
+
+void VckEditor::applyColours()
+{
+    venom::setLook (venom::currentLook());
+    venom::overrideColours (skin.hasColour ("accent") ? skin.colour ("accent") : juce::Colour(),
+                            skin.hasColour ("background") ? skin.colour ("background") : juce::Colour(),
+                            skin.hasColour ("text") ? skin.colour ("text") : juce::Colour());
+    ui::sync();
+    lnf.applyColours();
+    std::function<void (juce::Component&)> walk = [&] (juce::Component& c)
+    {
+        if (auto* s = dynamic_cast<juce::Slider*> (&c)) s->setColour (juce::Slider::rotarySliderFillColourId, venom::accent);
+        if (auto* b = dynamic_cast<juce::TextButton*> (&c)) b->setColour (juce::TextButton::buttonOnColourId, venom::accent);
+        for (auto* ch : c.getChildren()) walk (*ch);
+    };
+    walk (*this);
+    background = {};
+    repaint();
+}
+
+//==============================================================================
+// Menu « ⋯ » : chaque entree fait vraiment quelque chose
+void VckEditor::showMainMenu()
+{
+    using venom::u8;
+    juce::PopupMenu m, sizeMenu, lookMenu;
+    const float cur = currentScale();
+    for (int i = 0; i < numMenuScales; ++i)
+    {
+        const auto r = sizeForScale (menuScales[i]);
+        sizeMenu.addItem (100 + i, juce::String (juce::roundToInt (menuScales[i] * 100.f)) + " %   (" + juce::String (r.getWidth()) + " x " + juce::String (r.getHeight()) + ")"
+                                       + (i == 1 ? u8 ("  · défaut") : juce::String()),
+                          true, std::abs (cur - menuScales[i]) < 0.01f);
+    }
+    sizeMenu.addSeparator();
+    sizeMenu.addItem (110, u8 ("ouvrir les nouvelles fenêtres à cette taille"), true,
+                      defaultWidth > 0 && std::abs (defaultWidth - getWidth()) <= 2);
+    sizeMenu.addItem (111, u8 ("revenir à la taille par défaut (75 %)"));
+    for (int i = 0; i < venom::numLooks; ++i) lookMenu.addItem (200 + i, venom::lookName (i), true, i == venom::currentLook());
+
+    m.addSectionHeader (juce::String ("vck ") + JucePlugin_VersionString);
+    m.addItem (1, u8 ("presets…"));
+    m.addItem (2, u8 ("sauver le preset…"));
+    m.addItem (3, u8 ("importer des presets…"));
+    m.addItem (4, u8 ("exporter le preset…"));
+    m.addItem (5, u8 ("ouvrir le dossier des presets"));
+    m.addSeparator();
+    m.addSubMenu (u8 ("taille de la fenêtre"), sizeMenu);
+    m.addSubMenu ("look", lookMenu);
+    m.addItem (6, u8 ("aide au survol (ligne du bas)"), true, helpEnabled);
+    m.addSeparator();
+    m.addItem (7, u8 ("documentation (navigateur)"));
+    m.addItem (8, u8 ("à propos de vck"));
+
+    juce::Component::SafePointer<VckEditor> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&menuBtn), [safe] (int r)
+    {
+        if (safe != nullptr && r != 0) safe->handleMenu (r);
+    });
+}
+
+void VckEditor::handleMenu (int r)
+{
+    switch (r)
+    {
+        case 1: if (clipPage != nullptr) clipPage->setVisible (false); showAbout (false); showBrowser (true); return;
+        case 2: savePreset(); return;
+        case 3: importPresets(); return;
+        case 4: exportPreset(); return;
+        case 5: proc.presets.openFolder(); return;
+        case 6:
+            helpEnabled = ! helpEnabled;
+            saveSettings();
+            showHelpDefault();
+            return;
+        case 7:
+            if (! juce::URL (docUrl).launchInDefaultBrowser())
+                showMessage (T ("impossible d'ouvrir le navigateur : ") + docUrl);
+            return;
+        case 8: showBrowser (false); if (clipPage != nullptr) clipPage->setVisible (false); showAbout (true); return;
+        case 110:
+            defaultWidth = getWidth();
+            saveSettings();
+            showMessage (T ("les nouvelles fenêtres de vck s'ouvriront à cette taille"));
+            return;
+        case 111:
+            defaultWidth = 0;
+            saveSettings();
+            setScale (defaultScale);
+            return;
+        default: break;
+    }
+    if (r >= 100 && r < 100 + numMenuScales) { setScale (menuScales[r - 100]); return; }
+    if (r >= 200 && r < 200 + venom::numLooks)
+    {
+        venom::setLook (r - 200);
+        venom::saveLook();
+        applyColours();
+    }
+}
+
+void VckEditor::showAbout (bool show)
+{
+    about.setVisible (show);
+    if (show) about.toFront (false);
+}
+
+void VckEditor::showBrowser (bool show)
+{
+    if (show) browser.refresh();
+    browser.setVisible (show);
+    if (show) browser.toFront (false);
+}
 
 void VckEditor::openClipEditor()
 {
     browser.setVisible (false);
+    showAbout (false);
     clipPage->open();
 }
 
@@ -285,13 +541,20 @@ void VckEditor::place (juce::Component& c, int pg)
 
 void VckEditor::setPage (int pg)
 {
-    page = pg;
+    page = juce::jlimit (0, numPages - 1, pg);
     for (auto& [c, p] : pageOf) c->setVisible (p == page);
     for (int i = 0; i < tabs.size(); ++i) tabs[i]->setToggleState (i == page, juce::dontSendNotification);
     shownVoices = -1;
     browser.toFront (false);
     if (clipPage != nullptr) clipPage->toFront (false);
+    about.toFront (false);
+    skin.applyLayout();   // le hub ne liste que les controles de la page ouverte
     repaint();
+}
+
+void VckEditor::parentHierarchyChanged()
+{
+    AudioProcessorEditor::parentHierarchyChanged();
 }
 
 void VckEditor::refreshPresets()
@@ -303,22 +566,22 @@ void VckEditor::refreshPresets()
 
 void VckEditor::savePreset()
 {
-    auto* w = new juce::AlertWindow (T ("Sauvegarder le preset"), T ("Nom du preset :"), juce::MessageBoxIconType::NoIcon, this);
+    auto* w = new juce::AlertWindow (T ("sauver le preset"), T ("nom du preset :"), juce::MessageBoxIconType::NoIcon, this);
     w->addTextEditor ("name", proc.presets.isFactory (proc.presets.getCurrent()) ? juce::String() : proc.presets.getCurrent());
-    w->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    w->addButton ("Annuler", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->addButton ("ok", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("annuler", 0, juce::KeyPress (juce::KeyPress::escapeKey));
     juce::Component::SafePointer<VckEditor> safe (this);
     w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int result)
     {
         if (result != 1 || safe == nullptr) return;
-        if (safe->proc.presets.save (w->getTextEditorContents ("name"))) { safe->refreshPresets(); safe->showMessage (T ("Preset sauvé")); }
-        else safe->showMessage (T ("Nom invalide (ou nom d'un preset d'usine)"));
+        if (safe->proc.presets.save (w->getTextEditorContents ("name"))) { safe->refreshPresets(); safe->showMessage (T ("preset sauvé")); }
+        else safe->showMessage (T ("nom invalide (ou nom d'un preset d'usine)"));
     }), true);
 }
 
 void VckEditor::importPresets()
 {
-    chooser = std::make_unique<juce::FileChooser> (T ("Importer des presets vck"), juce::File::getSpecialLocation (juce::File::userHomeDirectory), "*.preset");
+    chooser = std::make_unique<juce::FileChooser> (T ("importer des presets vck"), juce::File::getSpecialLocation (juce::File::userHomeDirectory), "*.preset");
     juce::Component::SafePointer<VckEditor> safe (this);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
                           [safe] (const juce::FileChooser& fc)
@@ -329,9 +592,26 @@ void VckEditor::importPresets()
     });
 }
 
+void VckEditor::exportPreset()
+{
+    chooser = std::make_unique<juce::FileChooser> (T ("exporter le preset"),
+                  juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile (proc.presets.getCurrent() + ".preset"), "*.preset");
+    juce::Component::SafePointer<VckEditor> safe (this);
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [safe] (const juce::FileChooser& fc)
+    {
+        if (safe == nullptr) return;
+        auto f = fc.getResult();
+        if (f == juce::File()) return;
+        if (auto xml = safe->proc.apvts.copyState().createXml())
+            safe->showMessage (xml->writeTo (f.withFileExtension (".preset")) ? T ("preset exporté : ") + f.getFileNameWithoutExtension()
+                                                                               : T ("impossible d'écrire ") + f.getFullPathName());
+    });
+}
+
 void VckEditor::importMidi()
 {
-    chooser = std::make_unique<juce::FileChooser> (T ("Choisis un fichier MIDI"), juce::File(), "*.mid;*.midi");
+    chooser = std::make_unique<juce::FileChooser> (T ("choisis un fichier MIDI"), juce::File(), "*.mid;*.midi");
     juce::Component::SafePointer<VckEditor> safe (this);
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [safe] (const juce::FileChooser& fc)
     {
@@ -363,15 +643,57 @@ void VckEditor::filesDropped (const juce::StringArray& files, int, int)
             proc.presets.setTreeValue ("source", 0.f, &proc.undo);
             proc.presets.setTreeValue ("clipOn", 1.f, &proc.undo);
             proc.undo.beginNewTransaction();
-            showMessage (T ("MIDI chargé : ") + juce::File (path).getFileNameWithoutExtension() + T ("  -  calé sur le tempo"));
+            showMessage (T ("midi chargé : ") + juce::File (path).getFileNameWithoutExtension() + T ("  ·  calé sur le tempo"));
         }
         else showMessage (err);
     }
-    if (! presetFiles.isEmpty() && proc.presets.importFiles (presetFiles) > 0) { refreshPresets(); showMessage (T ("Preset(s) importé(s)")); }
+    if (! presetFiles.isEmpty() && proc.presets.importFiles (presetFiles) > 0) { refreshPresets(); showMessage (T ("preset(s) importé(s)")); }
     repaint();
 }
 
-void VckEditor::showMessage (const juce::String& m) { message = m; messageTicks = 15 * 4; repaint (msgArea); }
+void VckEditor::showMessage (const juce::String& m) { message = m; messageTicks = 15 * 4; repaint(); }
+
+//==============================================================================
+// Ligne d'aide : ce que fait le controle survole (sinon le preset en cours)
+void VckEditor::showHelpDefault()
+{
+    if (! helpEnabled) { help.show ({}, {}, T ("aide au survol coupée (menu ⋯ pour la remettre)")); return; }
+    help.show ("preset", proc.presets.getCurrent(), proc.presets.getInfo (proc.presets.getCurrent()));
+}
+
+void VckEditor::mouseMove (const juce::MouseEvent& e)
+{
+    if (! helpEnabled) return;
+    for (auto* c = e.eventComponent; c != nullptr && c != this; c = c->getParentComponent())
+    {
+        if (auto* k = dynamic_cast<Knob*> (c))
+        {
+            help.show (k->title, k->slider.getTextFromValue (k->slider.getValue()), k->slider.getTooltip());
+            return;
+        }
+        if (auto* v = dynamic_cast<ValueBox*> (c))
+        {
+            help.show (v->title, v->valueText(), v->getTooltip());
+            return;
+        }
+        if (auto* tc = dynamic_cast<juce::SettableTooltipClient*> (c))
+        {
+            const auto tip = tc->getTooltip();
+            if (tip.isEmpty()) continue;
+            juce::String title = c->getProperties()["title"].toString();
+            if (title.isEmpty())
+                if (auto* b = dynamic_cast<juce::Button*> (c)) title = b->getButtonText();
+            help.show (title, {}, tip);
+            return;
+        }
+    }
+    showHelpDefault();
+}
+
+void VckEditor::mouseExit (const juce::MouseEvent& e)
+{
+    if (e.eventComponent == this) showHelpDefault();
+}
 
 void VckEditor::timerCallback()
 {
@@ -380,7 +702,7 @@ void VckEditor::timerCallback()
         shownPreset = proc.presets.getCurrent();
         presetNameBtn.setButtonText (shownPreset + T ("  ▾"));
         browser.syncSelection();
-        repaint (infoArea);
+        if (! isMouseOverOrDragging (true)) showHelpDefault();
     }
     const int slot = proc.getABSlot();
     for (int i = 0; i < slotBtns.size(); ++i)
@@ -392,6 +714,15 @@ void VckEditor::timerCallback()
     if (! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) proc.undo.beginNewTransaction();
     undoBtn.setEnabled (proc.undo.canUndo());
     redoBtn.setEnabled (proc.undo.canRedo());
+
+    // valeur en direct dans l'aide pendant un reglage
+    if (helpEnabled)
+        for (auto& [c, pg] : pageOf)
+            if (auto* k = dynamic_cast<Knob*> (c))
+                if (k->slider.isMouseButtonDown()) help.show (k->title, k->slider.getTextFromValue (k->slider.getValue()), k->slider.getTooltip());
+    if (helpEnabled)
+        for (auto* k : { &robot, &voice, &width, &output })
+            if (k->slider.isMouseButtonDown()) help.show (k->title, k->slider.getTextFromValue (k->slider.getValue()), k->slider.getTooltip());
 
     // doubleur : voix 3 et 4 estompees en mode 2 voix
     const int dv = (int) proc.apvts.getRawParameterValue ("dblVoices")->load();
@@ -406,53 +737,32 @@ void VckEditor::timerCallback()
         }
         if (page == pgDoubler) repaint (dblColsArea);
     }
+    const bool byp = proc.apvts.getRawParameterValue ("bypass")->load() > 0.5f;
+    if (byp != shownBypass) { shownBypass = byp; repaint(); }
     if (messageTicks > 0 && --messageTicks == 0) repaint (msgArea);
     repaint (statusArea);
     repaint (midiInfoArea);
+    repaint (latArea);
     if (page == pgAuto) repaint (autoInfoArea);
 }
 
+//==============================================================================
 void VckEditor::buildBackground (float pxScale)
 {
     using namespace juce;
     const int w = jmax (1, getWidth()), h = jmax (1, getHeight());
-    background = Image (Image::ARGB, jmax (1, roundToInt (w * pxScale)), jmax (1, roundToInt (h * pxScale)), true);
+    background = Image (Image::ARGB, jmax (1, roundToInt ((float) w * pxScale)), jmax (1, roundToInt ((float) h * pxScale)), true);
     bgScale = pxScale;
     bgPage = page;
     Graphics g (background);
     g.addTransform (AffineTransform::scale (pxScale));
-    g.fillAll (ui::bg);
-    const float s = (float) getWidth() / baseW;
-    if (coverImg.isValid())
-    {
-        auto bl = ui::blurred (coverImg, w, h, 32);
-        g.setOpacity (0.95f);
-        g.drawImageAt (bl, 0, 0);
-        g.setOpacity (1.f);
-    }
-    g.setColour (Colour (0xff04122a).withAlpha (0.30f));
-    g.fillAll();
-    g.setGradientFill (ColourGradient (Colours::transparentBlack, (float) w * 0.5f, (float) h * 0.4f, Colours::black.withAlpha (0.65f), 0.f, (float) h, true));
-    g.fillAll();
-    for (int y = 0; y < h; y += 3) { g.setColour (Colours::black.withAlpha (0.08f)); g.fillRect (0, y, w, 1); }
-    Random rng (1337);
-    for (int i = 0, count = w * h / 30; i < count; ++i)
-    {
-        g.setColour (Colours::white.withAlpha (rng.nextFloat() * 0.035f));
-        g.fillRect (rng.nextInt (w), rng.nextInt (h), 1, 1);
-    }
-    if (ravenImg.isValid())
-    {
-        const float rh = (float) h * 0.78f, rw = rh * (float) ravenImg.getWidth() / (float) ravenImg.getHeight();
-        g.setOpacity (0.07f);
-        g.drawImage (ravenImg, Rectangle<float> ((float) w * 0.52f - rw * 0.5f, (float) h * 0.30f, rw, rh), RectanglePlacement::stretchToFit);
-        g.setOpacity (1.f);
-    }
+    const float s = (float) w / baseW;
+    venom::drawBackground (g, Rectangle<float> (0, 0, (float) w, (float) h), { (float) w * 0.4f, (float) h * 0.42f }, s);
     for (auto& pnl : panels)
     {
-        if (pnl.page != -1 && pnl.page != page) continue;
-        drawPanelFrame (g, pnl.area.toFloat(), pnl.colour, s);
-        drawPanelTitle (g, pnl.area.toFloat(), pnl.title, pnl.colour, s);
+        if (pnl.page != pgAlways && pnl.page != page) continue;
+        venom::drawPanel (g, pnl.area.toFloat(), s);
+        venom::drawPanelTitle (g, pnl.area.toFloat(), pnl.title, s);
     }
 }
 
@@ -462,64 +772,57 @@ void VckEditor::paint (juce::Graphics& g)
     const float s = (float) getWidth() / baseW;
     const float pxs = jlimit (1.f, 4.f, g.getInternalContext().getPhysicalPixelScaleFactor());
     if (background.isNull() || bgPage != page || bgScale != pxs
-        || background.getWidth() != roundToInt (getWidth() * pxs) || background.getHeight() != roundToInt (getHeight() * pxs))
+        || background.getWidth() != roundToInt ((float) getWidth() * pxs) || background.getHeight() != roundToInt ((float) getHeight() * pxs))
         buildBackground (pxs);
     g.drawImage (background, getLocalBounds().toFloat());
 
-    auto hb = header.toFloat();
-    g.setGradientFill (ColourGradient (Colours::black.withAlpha (0.88f), 0, hb.getY(), Colours::black.withAlpha (0.55f), 0, hb.getBottom(), false));
-    g.fillRect (hb);
-    g.setGradientFill (ColourGradient (ui::cyan.withAlpha (0.0f), 0, 0, ui::cyan.withAlpha (0.6f), (float) getWidth() * 0.5f, 0, true));
-    g.fillRect (Rectangle<float> (0, hb.getBottom() - 1.f, (float) getWidth(), 1.f));
-
-    // logo : le corbeau de ravenn, net au pixel pres
-    auto la = logoArea.toFloat();
-    if (ravenImg.isValid())
+    // ---- barre du haut : noir, filet fin, nom + logo (r) + version (ravenn 2.5b)
+    if (g.getClipBounds().intersects (header.expanded (2)))
     {
-        const float rh = la.getHeight() * 1.12f;
-        const float rw = rh * (float) ravenImg.getWidth() / (float) ravenImg.getHeight();
-        const float px = jmax (1.f, g.getInternalContext().getPhysicalPixelScaleFactor());
-        const int tw = jmax (1, roundToInt (rw * px)), th = jmax (1, roundToInt (rh * px));
-        auto box = Rectangle<float> (std::round (la.getX() * px) / px, std::round ((la.getCentreY() - rh * 0.5f) * px) / px, (float) tw / px, (float) th / px);
-        if (ravenCrisp.getWidth() != tw || ravenCrisp.getHeight() != th)
-        {
-            Image src = ravenImg.convertedToFormat (Image::ARGB);
-            while (src.getWidth() > tw * 2 && src.getHeight() > th * 2)
-                src = src.rescaled (src.getWidth() / 2, src.getHeight() / 2, Graphics::highResamplingQuality);
-            ravenCrisp = src.rescaled (tw, th, Graphics::highResamplingQuality).convertedToFormat (Image::ARGB);
-            Image::BitmapData bd (ravenCrisp, Image::BitmapData::readWrite);
-            for (int y = 0; y < th; ++y)
-                for (int x = 0; x < tw; ++x)
-                    bd.setPixelColour (x, y, Colours::white.withAlpha (jlimit (0.f, 1.f, (bd.getPixelColour (x, y).getFloatAlpha() - 0.12f) * 2.4f)));
-        }
-        g.drawImageTransformed (ravenCrisp, AffineTransform::scale (1.f / px).translated (box.getX(), box.getY()));
-        la.removeFromLeft (rw + 6.f * s);
-    }
-    auto word = la.removeFromTop (la.getHeight() * 0.66f);
-    g.setGradientFill (ColourGradient (Colours::white, word.getX(), word.getY(), ui::cyan, word.getRight(), word.getBottom(), false));
-    g.setFont (ui::font (34.f * s, true, 0.06f));
-    g.drawText ("vck", word, Justification::bottomLeft);
-    g.setColour (ui::dim);
-    g.setFont (ui::font (8.f * s, true, 0.5f));
-    g.drawText (String ("VOCODER  ") + JucePlugin_VersionString, la.withTrimmedLeft (2.f * s), Justification::topLeft);
+        auto hb = header.toFloat();
+        g.setColour (Colours::black);
+        g.fillRect (hb);
+        g.setColour (venom::edge);
+        g.fillRect (Rectangle<float> (0, hb.getBottom() - 1.f, (float) getWidth(), 1.f));
 
-    // description du preset (a cote des onglets)
-    g.setColour (ui::dim);
-    g.setFont (ui::font (10.5f * s));
-    g.drawFittedText (proc.presets.getInfo (proc.presets.getCurrent()), infoArea, Justification::centredLeft, 2, 0.9f);
+        auto full = logoArea.toFloat();
+        g.setColour (venom::text);
+        const auto tf = venom::font (30.f * s, false, 0.1f);
+        g.setFont (tf);
+        g.drawText ("vck", full, Justification::centredLeft);
+        const float nameW = GlyphArrangement::getStringWidth (tf, "vck");
+        const auto rm = venom::rMark();
+        const float ms = tf.getHeight() * 0.34f;
+        g.setColour (Colours::white);
+        g.fillPath (rm, rm.getTransformToScaleToFit (Rectangle<float> (full.getX() + nameW + 2.f * s, full.getCentreY() - tf.getHeight() * 0.42f, ms, ms), true));
+        g.setColour (venom::dim);
+        g.setFont (venom::font (10.5f * s));
+        g.drawText (String ("v") + JucePlugin_VersionString + T ("  ·  vocoder"), full.withTrimmedLeft (nameW + ms + 8.f * s).translated (0, 4.f * s), Justification::centredLeft);
+    }
+
+    // latence (a gauche de bypass, comme ravenn)
+    {
+        auto ir = latArea.toFloat();
+        const bool nl = proc.apvts.getRawParameterValue ("noLatency")->load() > 0.5f;
+        g.setFont (venom::font (10.5f * s));
+        g.setColour (venom::dim);
+        g.drawText (nl ? String ("lat 0 ms") : "lat " + String (proc.uiLatencyMs.load(), 1) + " ms", ir.removeFromTop (ir.getHeight() * 0.5f), Justification::centredRight);
+        g.drawText ("lim " + String (proc.uiLimGr.load(), 1) + " db", ir, Justification::centredRight);
+    }
+
 
     auto tag = [&] (Component& c, const String& t)
     {
         if (! c.isVisible()) return;
         auto r = c.getBounds().toFloat().translated (0, -14.f * s).withHeight (13.f * s);
-        g.setColour (ui::dim);
-        g.setFont (ui::font (9.f * s, true, 0.3f));
-        g.drawText (t, r, Justification::centred);
+        g.setColour (venom::dim);
+        g.setFont (venom::font (10.f * s, false, 0.08f));
+        g.drawText (venom::lower (t), r, Justification::centred);
     };
-    tag (bands, "BANDS"); tag (wave, "WAVE"); tag (mode, "MODE"); tag (octave, "OCTAVE");
-    tag (key, "KEY"); tag (scale, "SCALE"); tag (voiceRange, "VOIX"); tag (harmony, "HARMONY");
-    tag (sync, "SYNC"); tag (rate, "RATE"); tag (bpm, "BPM"); tag (transpose, "TRANSP."); tag (clipGate, "GATE");
-    tag (source, "SOURCE"); tag (delayTime, "TIME");
+    tag (bands, "bands"); tag (wave, "wave"); tag (mode, "mode"); tag (octave, "octave");
+    tag (key, "key"); tag (scale, "scale"); tag (voiceRange, "voix"); tag (harmony, "harmony");
+    tag (sync, "sync"); tag (rate, "rate"); tag (bpm, "bpm"); tag (transpose, "transp."); tag (clipGate, "gate");
+    tag (source, "source"); tag (delayTime, "time");
 
     // doubleur : titres des colonnes de voix
     if (page == pgDoubler)
@@ -530,88 +833,101 @@ void VckEditor::paint (juce::Graphics& g)
             const float cw = r.getWidth() / 4.f;
             auto c = Rectangle<float> (r.getX() + cw * (float) i, r.getY(), cw, 16.f * s);
             const bool on = shownVoices == 2 || (shownVoices == 1 && i < 2);
-            g.setColour (on ? ui::text : ui::dim.withAlpha (0.5f));
-            g.setFont (ui::font (10.f * s, true, 0.3f));
-            g.drawText ("VOIX " + String (i + 1), c, Justification::centred);
+            g.setColour (on ? venom::text : venom::dim.withAlpha (0.6f));
+            g.setFont (venom::font (11.f * s, false, 0.08f));
+            g.drawText ("voix " + String (i + 1), c, Justification::centred);
             if (i > 0)
             {
-                g.setColour (ui::edge.withAlpha (0.6f));
+                g.setColour (venom::edge);
                 g.fillRect (Rectangle<float> (c.getX(), r.getY() + 4.f * s, 1.f, r.getHeight() - 8.f * s));
             }
         }
     }
     if (page == pgCarrier)
     {
-        g.setColour (ui::dim);
-        g.setFont (ui::font (11.f * s));
-        g.drawFittedText (T ("SOURCE (colonne de droite) :\n"
-                             "- MIDI : joue des notes ou glisse un .mid. Sans note pendant un instant, vck suit ta voix tout seul : jamais de silence.\n"
-                             "- AUTO : la porteuse suit ta voix, calée dans la gamme (onglet AUTO).\n"
-                             "- SIDECHAIN : un synthé externe envoyé dans l'entrée sidechain de vck.\n\n"
-                             "Le synthé de cet onglet est la porteuse en MIDI et en AUTO."),
-                          carrierInfoArea, Justification::topLeft, 12, 0.9f);
+        // texte d'aide sur les sources : interligne reel (drawFittedText serre les lignes)
+        AttributedString as;
+        as.setJustification (Justification::topLeft);
+        as.setWordWrap (AttributedString::byWord);
+        as.setLineSpacing (5.f * s);
+        as.append (venom::lower (T ("source (colonne de droite) :\n")), venom::font (12.f * s), venom::text);
+        as.append (venom::lower (T ("· midi : joue des notes ou glisse un .mid. sans note pendant un instant, vck suit ta voix tout seul : jamais de silence.\n"
+                                    "· auto : la porteuse suit ta voix, calée dans la gamme (onglet auto).\n"
+                                    "· sidechain : un synthé externe envoyé dans l'entrée sidechain de vck.\n\n"
+                                    "le synthé de cet onglet est la porteuse en midi et en auto.")),
+                   venom::font (12.f * s), venom::dim);
+        TextLayout tl;
+        tl.createLayout (as, (float) carrierInfoArea.getWidth());
+        tl.draw (g, carrierInfoArea.toFloat());
     }
     if (page == pgAuto)
     {
         auto a = autoInfoArea.toFloat();
         const float hz = proc.uiPitchHz.load(), tn = proc.uiTargetNote.load();
         const bool on = proc.uiAutoActive.load();
-        g.setColour (Colours::black.withAlpha (0.35f));
-        g.fillRoundedRectangle (a, 3.f);
-        g.setColour ((hz > 0.f && on) ? ui::green : ui::dim.withAlpha (0.6f));
-        g.setFont (ui::font (28.f * s, true, 0.05f));
-        g.drawText (on && tn >= 0.f ? noteName (tn) : String ("--"), a.withTrimmedBottom (a.getHeight() * 0.38f), Justification::centred);
-        g.setFont (ui::font (9.5f * s, true, 0.15f));
-        g.setColour (ui::dim);
-        g.drawText (on ? (hz > 0.f ? "VOIX " + String (hz, 0) + " Hz" : T ("EN ÉCOUTE")) : T ("AUTO EN PAUSE (MIDI JOUE)"),
+        g.setColour (Colours::black.withAlpha (0.5f));
+        g.fillRoundedRectangle (a, 6.f * s);
+        g.setColour (venom::edge);
+        g.drawRoundedRectangle (a.reduced (0.5f), 6.f * s, 1.f);
+        g.setColour ((hz > 0.f && on) ? venom::accent : venom::dim);
+        g.setFont (venom::font (28.f * s, false, 0.05f));
+        g.drawText (on && tn >= 0.f ? venom::lower (noteName (tn)) : String ("--"), a.withTrimmedBottom (a.getHeight() * 0.38f), Justification::centred);
+        g.setFont (venom::font (10.5f * s));
+        g.setColour (venom::dim);
+        g.drawText (on ? (hz > 0.f ? "voix " + String (hz, 0) + " hz" : T ("en écoute")) : T ("auto en pause (midi joue)"),
                     a.withTrimmedTop (a.getHeight() * 0.62f), Justification::centredTop);
     }
 
     // colonne de sortie : etat
     {
         auto a = statusArea.toFloat();
-        g.setFont (ui::font (9.5f * s, true, 0.12f));
+        g.setFont (venom::font (10.5f * s));
         const bool nl = proc.apvts.getRawParameterValue ("noLatency")->load() > 0.5f;
         const bool autoOn = proc.uiAutoActive.load();
         const int src = (int) proc.apvts.getRawParameterValue ("source")->load();
-        String l1 = src == 2 ? String ("SIDECHAIN") : (autoOn ? (src == 0 ? T ("MIDI > AUTO (pas de note)") : String ("AUTO : SUIT LA VOIX")) : String ("MIDI : NOTES"));
-        String l2 = nl ? String ("NO LATENCY : 0 ms") : "HQ : " + String (proc.uiLatencyMs.load(), 1) + " ms";
-        String l3 = "LIMITEUR " + String (proc.uiLimGr.load(), 1) + " dB";
-        g.setColour (autoOn ? ui::green : ui::text);
+        String l1 = src == 2 ? String ("sidechain") : (autoOn ? (src == 0 ? T ("midi > auto (pas de note)") : String ("auto : suit la voix")) : String ("midi : notes"));
+        String l2 = nl ? String ("no latency : 0 ms") : "hq : " + String (proc.uiLatencyMs.load(), 1) + " ms";
+        String l3 = "limiteur " + String (proc.uiLimGr.load(), 1) + " db";
+        g.setColour (autoOn ? venom::accent : venom::text);
         g.drawText (l1, a.removeFromTop (a.getHeight() / 3.f), Justification::centred);
-        g.setColour (ui::dim);
+        g.setColour (venom::dim);
         g.drawText (l2, a.removeFromTop (a.getHeight() / 2.f), Justification::centred);
-        g.setColour (proc.uiLimGr.load() < -0.5f ? ui::cyan : ui::dim);
+        g.setColour (proc.uiLimGr.load() < -0.5f ? venom::cyan : venom::dim);
         g.drawText (l3, a, Justification::centred);
     }
 
     {
-        g.setFont (ui::font (10.5f * s, true, 0.1f));
+        g.setFont (venom::font (11.f * s));
         const bool host = proc.uiHostSync.load();
-        g.setColour (host ? (proc.uiHostPlaying.load() ? ui::cyan : ui::dim) : ui::text);
-        g.drawText (String (proc.uiBpm.load(), 1) + " BPM  " + (host ? (proc.uiHostPlaying.load() ? "HOST  >" : "HOST  ||") : "FREE"),
+        g.setColour (host ? (proc.uiHostPlaying.load() ? venom::cyan : venom::dim) : venom::text);
+        g.drawText (String (proc.uiBpm.load(), 1) + " bpm  " + (host ? (proc.uiHostPlaying.load() ? T ("host  ▸") : String ("host  ||")) : String ("free")),
                     midiInfoArea, Justification::centredRight);
     }
+}
 
+void VckEditor::paintOverChildren (juce::Graphics& g)
+{
+    using namespace juce;
+    const float s = (float) getWidth() / baseW;
+    if (shownBypass)
+    {
+        g.setColour (Colours::black.withAlpha (0.35f));
+        g.fillRect (getLocalBounds().withTrimmedTop (header.getBottom()));
+    }
     if (messageTicks > 0)
     {
-        g.setColour (Colours::black.withAlpha (0.85f));
-        g.fillRoundedRectangle (msgArea.toFloat(), 4.f);
-        g.setColour (ui::cyan);
-        g.drawRoundedRectangle (msgArea.toFloat().reduced (0.5f), 4.f, 1.f);
-        g.setFont (ui::font (12.f * s, true, 0.05f));
-        g.setColour (ui::text);
-        g.drawFittedText (message, msgArea.reduced (10, 2), Justification::centred, 2);
+        g.setColour (Colours::black.withAlpha (0.9f));
+        g.fillRoundedRectangle (msgArea.toFloat(), msgArea.getHeight() * 0.5f);
+        g.setColour (venom::accent);
+        g.drawRoundedRectangle (msgArea.toFloat().reduced (0.5f), msgArea.getHeight() * 0.5f, 1.f);
+        g.setFont (venom::font (12.5f * s));
+        g.setColour (venom::text);
+        g.drawFittedText (venom::lower (message), msgArea.reduced (roundToInt (14 * s), 2), Justification::centred, 2, 0.8f);
     }
     if (dragHover)
     {
-        g.setColour (ui::cyan);
-        g.drawRect (getLocalBounds().reduced (roundToInt (6 * s)), roundToInt (2 * s));
-    }
-    if (proc.apvts.getRawParameterValue ("bypass")->load() > 0.5f)
-    {
-        g.setColour (Colours::black.withAlpha (0.3f));
-        g.fillRect (getLocalBounds().withTrimmedTop (header.getBottom()));
+        g.setColour (venom::accent);
+        g.drawRect (getLocalBounds().reduced (roundToInt (6 * s)), jmax (1, roundToInt (2 * s)));
     }
 }
 
@@ -619,41 +935,61 @@ void VckEditor::resized()
 {
     using namespace juce;
     const float s = (float) getWidth() / baseW;
+    venom::uiScale = s;
+    if (sizeReady) proc.editorWidth = getWidth();   // sauve avec le projet (pas pendant la construction)
+
     auto R = [s] (float x, float y, float w, float h)
     {
         return Rectangle<int> (roundToInt (x * s), roundToInt (y * s), roundToInt (w * s), roundToInt (h * s));
     };
+    // pages : zone 356..826 (les coordonnees de 1.2.0, 394..868, ramenees dans cette zone)
+    constexpr float pageTop = 356.f, pageH = 470.f;
+    auto P = [&] (float x, float y, float w, float h)
+    {
+        const float k = pageH / 474.f;
+        return R (x, pageTop + (y - 394.f) * k, w, h * k);
+    };
+    // colonne de sortie : 354..868 en 1.2.0 -> 356..826
+    auto O = [&] (float x, float y, float w, float h)
+    {
+        const float k = pageH / 514.f;
+        return R (x, pageTop + (y - 354.f) * k, w, h * k);
+    };
     panels.clear();
-    auto panel = [&] (const char* t, Colour c, float x, float y, float w, float h, int pg) { panels.push_back ({ T (t), c, R (x, y, w, h), pg }); };
+    auto panel = [&] (const char* t, Rectangle<int> a, int pg) { panels.push_back ({ T (t), a, pg }); };
     auto row = [&] (std::initializer_list<Component*> cs, float x, float y, float w, float h, float step)
     {
         int i = 0;
-        for (auto* c : cs) { if (c != nullptr) c->setBounds (R (x + step * (float) i, y, w, h)); ++i; }
+        for (auto* c : cs) { if (c != nullptr) c->setBounds (P (x + step * (float) i, y, w, h)); ++i; }
     };
 
-    // ---- en-tete (positions de ravenn)
+    // ---- barre du haut (positions de ravenn)
     header = R (0, 0, baseW, 70);
-    logoArea = R (10, 6, 240, 58);
+    logoArea = R (14, 6, 236, 58);
     undoBtn.setBounds (R (254, 18, 46, 34));
     redoBtn.setBounds (R (302, 18, 46, 34));
     resetBtn.setBounds (R (350, 18, 54, 34));
     prevBtn.setBounds (R (410, 18, 28, 34));
-    presetNameBtn.setBounds (R (440, 18, 180, 34));
-    nextBtn.setBounds (R (622, 18, 28, 34));
-    saveBtn.setBounds (R (654, 18, 56, 34));
-    folderBtn.setBounds (R (712, 18, 76, 34));
-    importBtn.setBounds (R (790, 18, 66, 34));
-    noLatency.setBounds (R (862, 18, 108, 34));
-    bypass.setBounds (R (974, 18, 86, 34));
-    for (int i = 0; i < slotBtns.size(); ++i) slotBtns[i]->setBounds (R (1066 + 30.f * (float) i, 18, 30, 34));
-    copyBtn.setBounds (R (1188, 18, 40, 34));
-    browser.setBounds (getLocalBounds().withTrimmedTop (roundToInt (70 * s)));
-    msgArea = R (370, 74, 500, 30);
+    presetNameBtn.setBounds (R (440, 18, 170, 34));
+    nextBtn.setBounds (R (612, 18, 28, 34));
+    saveBtn.setBounds (R (644, 18, 56, 34));
+    noLatency.setBounds (R (712, 18, 108, 34));
+    latArea = R (824, 18, 72, 34);
+    bypass.setBounds (R (902, 18, 84, 34));
+    for (int i = 0; i < slotBtns.size(); ++i) slotBtns[i]->setBounds (R (996 + 30.f * (float) i, 18, 30, 34));
+    copyBtn.setBounds (R (1118, 18, 36, 34));
+    menuBtn.setBounds (R (1176, 18, 52, 34));
+    msgArea = R (370, 76, 500, 30);
+
+    const auto below = getLocalBounds().withTrimmedTop (header.getBottom());
+    browser.setBounds (below);
+    about.setBounds (below);
+    if (clipPage != nullptr) clipPage->setBounds (below);
 
     // ---- ligne 1 : vue de la voix + MIDI (toujours visibles)
-    panel ("VOICE VIEW", ui::cyan, 12, 82, 796, 262, -1);
+    panel ("voice view", R (12, 82, 796, 262), pgAlways);
     voiceView.setBounds (R (26, 108, 770, 228));
-    panel ("MIDI", ui::pink, 820, 82, 408, 262, -1);
+    panel ("midi", R (820, 82, 408, 262), pgAlways);
     midiInfoArea = R (1010, 90, 206, 18);
     roll.setBounds (R (834, 112, 380, 112));
     importMidiBtn.setBounds (R (830, 230, 106, 32));
@@ -661,91 +997,156 @@ void VckEditor::resized()
     clearMidiBtn.setBounds (R (1016, 230, 62, 32));
     clipOn.setBounds (R (1080, 230, 68, 32));
     loop.setBounds (R (1150, 230, 70, 32));
-    sync.setBounds (R (830, 284, 84, 30));
-    rate.setBounds (R (918, 284, 96, 30));
-    bpm.setBounds (R (1018, 284, 72, 30));
-    transpose.setBounds (R (1094, 284, 62, 30));
-    clipGate.setBounds (R (1160, 284, 58, 30));
-    if (clipPage != nullptr) clipPage->setBounds (getLocalBounds().withTrimmedTop (roundToInt (70 * s)));
+    sync.setBounds (R (830, 288, 84, 30));
+    rate.setBounds (R (918, 288, 96, 30));
+    bpm.setBounds (R (1018, 288, 72, 30));
+    transpose.setBounds (R (1094, 288, 62, 30));
+    clipGate.setBounds (R (1160, 288, 58, 30));
 
-    // ---- onglets
-    for (int i = 0; i < tabs.size(); ++i) tabs[i]->setBounds (R (12.f + (float) i * 152.f, 354, 148, 32));
-    infoArea = R (778, 354, 222, 32);
+    // ---- pied : ligne d'aide, onglets (comme ravenn), description du preset
+    help.setBounds (R (12, 834, 1216, 30));
+    tabArea = R (12, 872, 1188, 32);   // la poignee de redimensionnement reste libre a droite
+    {
+        auto t = tabArea;
+        const int w = t.getWidth() / tabs.size();
+        for (auto* b : tabs) b->setBounds (t.removeFromLeft (w).reduced (roundToInt (3 * s), 0));
+    }
 
     // ---- colonne de sortie (toujours visible)
-    panel ("OUTPUT", ui::red, 1008, 354, 220, 514, -1);
-    source.setBounds (R (1022, 404, 192, 108));
-    statusArea = R (1018, 518, 200, 54);
-    row ({ &robot, &voice }, 1016, 580, 100, 132, 104);
-    row ({ &width, &output }, 1016, 724, 100, 132, 104);
+    panel ("output", O (1008, 354, 220, 514), pgAlways);
+    source.setBounds (O (1022, 404, 192, 108));
+    statusArea = O (1018, 518, 200, 54);
+    robot.setBounds (O (1016, 580, 100, 132));
+    voice.setBounds (O (1120, 580, 100, 132));
+    width.setBounds (O (1016, 724, 100, 132));
+    output.setBounds (O (1120, 724, 100, 132));
 
     // ---- VOCODER
-    panel ("BANDES", ui::violet, 12, 394, 484, 474, pgVocoder);
-    bands.setBounds (R (26, 438, 456, 30));
-    bankView.setBounds (R (26, 478, 456, 226));
+    panel ("bandes", P (12, 394, 484, 474), pgVocoder);
+    bands.setBounds (P (26, 440, 456, 30));
+    bankView.setBounds (P (26, 478, 456, 226));
     row ({ &loFreq, &hiFreq, &sharp, &spread }, 20, 716, 114, 144, 118);
-    panel ("ANALYSE", ui::cyan, 508, 394, 488, 232, pgVocoder);
+    panel ("analyse", P (508, 394, 488, 232), pgVocoder);
     row ({ &inGain, &gate, &attack, &release }, 516, 428, 90, 140, 94);
-    freeze.setBounds (R (516 + 4 * 94 + 4, 478, 84, 34));
-    panel ("TIMBRE", ui::pink, 508, 636, 488, 232, pgVocoder);
+    freeze.setBounds (P (516 + 4 * 94 + 4, 478, 84, 34));
+    panel ("timbre", P (508, 636, 488, 232), pgVocoder);
     row ({ &formant, &bright, &character, &sibil, &breath }, 516, 670, 90, 140, 94);
 
     // ---- CARRIER
-    panel ("OSCILLATEUR", ui::cyan, 12, 394, 484, 474, pgCarrier);
-    wave.setBounds (R (26, 438, 456, 30));
-    mode.setBounds (R (26, 494, 280, 30));
-    octave.setBounds (R (316, 494, 166, 30));
+    panel ("oscillateur", P (12, 394, 484, 474), pgCarrier);
+    wave.setBounds (P (26, 440, 456, 30));
+    mode.setBounds (P (26, 496, 280, 30));
+    octave.setBounds (P (316, 496, 166, 30));
     row ({ &unison, &detune, &sub, &noise }, 20, 540, 114, 150, 118);
     row ({ &glide, &vibrato, &vibRate, &velSens }, 20, 704, 114, 150, 118);
-    panel ("ENVELOPPE & JEU", ui::pink, 508, 394, 488, 232, pgCarrier);
+    panel ("enveloppe & jeu", P (508, 394, 488, 232), pgCarrier);
     row ({ &envA, &envR, &bendRange }, 530, 428, 140, 140, 150);
-    panel ("SOURCES", ui::cyan, 508, 636, 488, 232, pgCarrier);
-    carrierInfoArea = R (526, 668, 456, 190);
+    panel ("sources", P (508, 636, 488, 232), pgCarrier);
+    carrierInfoArea = P (526, 668, 456, 190);
 
     // ---- AUTO
-    panel ("GAMME", ui::green, 12, 394, 484, 232, pgAuto);
-    key.setBounds (R (26, 438, 456, 30));
-    scale.setBounds (R (26, 494, 220, 30));
-    voiceRange.setBounds (R (256, 494, 226, 30));
-    drone.setBounds (R (26, 552, 140, 34));
-    autoInfoArea = R (186, 538, 296, 78);
-    panel ("CORRECTION", ui::green, 12, 636, 484, 232, pgAuto);
+    panel ("gamme", P (12, 394, 484, 232), pgAuto);
+    key.setBounds (P (26, 440, 456, 30));
+    scale.setBounds (P (26, 496, 220, 30));
+    voiceRange.setBounds (P (256, 496, 226, 30));
+    drone.setBounds (P (26, 552, 140, 34));
+    autoInfoArea = P (186, 538, 296, 78);
+    panel ("correction", P (12, 636, 484, 232), pgAuto);
     row ({ &retune, &humanize, &tracking, &hold }, 20, 670, 114, 144, 118);
-    panel ("PITCH", ui::green, 508, 394, 488, 300, pgAuto);
-    pitchGraph.setBounds (R (522, 424, 460, 258));
-    panel ("HARMONIES", ui::green, 508, 706, 488, 162, pgAuto);
-    harmony.setBounds (R (522, 762, 200, 30));
+    panel ("pitch", P (508, 394, 488, 300), pgAuto);
+    pitchGraph.setBounds (P (522, 424, 460, 258));
+    panel ("harmonies", P (508, 706, 488, 162), pgAuto);
+    harmony.setBounds (P (522, 762, 200, 30));
     row ({ &harmLevel, &harmWidth, &autoTrans }, 728, 730, 86, 132, 88);
 
     // ---- DOUBLER
-    panel ("DOUBLER", ui::violet, 12, 394, 984, 170, pgDoubler);
-    dblVoices.setBounds (R (26, 428, 96, 86));
-    dblLink.setBounds (R (26, 520, 96, 32));
+    panel ("doubler", P (12, 394, 984, 170), pgDoubler);
+    dblVoices.setBounds (P (26, 428, 96, 86));
+    dblLink.setBounds (P (26, 520, 96, 32));
     row ({ &dblMix, &dblDirect, &dblWidth, &dblDetune, &dblDelay, &dblDrift, &dblRate, &dblHpf, &dblLpf }, 132, 424, 92, 134, 95);
-    panel ("VOIX", ui::violet, 12, 576, 984, 292, pgDoubler);
-    dblColsArea = R (20, 604, 968, 258);
+    panel ("voix", P (12, 576, 984, 292), pgDoubler);
+    dblColsArea = P (20, 604, 968, 258);
     for (int v = 0; v < 4; ++v)
         for (int k = 0; k < 4; ++k)
         {
             const float x = 24.f + (float) v * 242.f + (float) (k % 2) * 116.f;
             const float y = 624.f + (float) (k / 2) * 120.f;
-            dblVoiceKnobs[v * 4 + k]->setBounds (R (x, y, 110, 116));
+            dblVoiceKnobs[v * 4 + k]->setBounds (P (x, y, 110, 116));
         }
 
     // ---- EFFECTS
-    panel ("COULEUR", ui::pink, 12, 394, 484, 232, pgEffects);
+    panel ("couleur", P (12, 394, 484, 232), pgEffects);
     row ({ &drive, &lowCut, &highCut, &comp }, 20, 428, 114, 140, 118);
-    panel ("MODULATION", ui::cyan, 508, 394, 488, 232, pgEffects);
+    panel ("modulation", P (508, 394, 488, 232), pgEffects);
     row ({ &ensemble, &ensRate, &phaser, &phRate, &phDepth }, 516, 428, 90, 140, 94);
-    panel ("DELAY", ui::violet, 12, 636, 484, 232, pgEffects);
+    panel ("delay", P (12, 636, 484, 232), pgEffects);
     row ({ &delayMix, &delayFb, &delayTone }, 20, 670, 114, 140, 118);
-    delayTime.setBounds (R (374, 690, 110, 30));
-    pingPong.setBounds (R (374, 742, 110, 34));
-    panel ("REVERB", ui::green, 508, 636, 488, 232, pgEffects);
+    delayTime.setBounds (P (374, 690, 110, 30));
+    pingPong.setBounds (P (374, 742, 110, 34));
+    panel ("reverb", P (508, 636, 488, 232), pgEffects);
     row ({ &reverb, &revSize, &revPre, &revDamp, &revWidth }, 516, 670, 90, 140, 94);
 
     background = {};
     browser.toFront (false);
     if (clipPage != nullptr) clipPage->toFront (false);
+    about.toFront (false);
+    skin.applyLayout();   // toujours en dernier (ecosysteme)
     repaint();
+}
+
+//==============================================================================
+void AboutPanel::paint (juce::Graphics& g)
+{
+    using namespace juce;
+    g.fillAll (Colours::black.withAlpha (0.82f));
+    const float s = (float) getWidth() / 1240.f;
+    auto box = getLocalBounds().toFloat().withSizeKeepingCentre (620.f * s, 470.f * s);
+    venom::drawPanel (g, box, s);
+    venom::drawPanelTitle (g, box, T ("à propos"), s);
+    auto a = box.reduced (34.f * s, 30.f * s).withTrimmedTop (22.f * s);
+
+    g.setColour (venom::text);
+    const auto tf = venom::font (40.f * s, false, 0.1f);
+    g.setFont (tf);
+    auto top = a.removeFromTop (52.f * s);
+    g.drawText ("vck", top, Justification::centredLeft);
+    const float nameW = GlyphArrangement::getStringWidth (tf, "vck");
+    const auto rm = venom::rMark();
+    const float ms = tf.getHeight() * 0.3f;
+    g.setColour (Colours::white);
+    g.fillPath (rm, rm.getTransformToScaleToFit (Rectangle<float> (top.getX() + nameW + 3.f * s, top.getCentreY() - tf.getHeight() * 0.4f, ms, ms), true));
+
+    const bool nl = proc.apvts.getRawParameterValue ("noLatency")->load() > 0.5f;
+    const String lines[] = {
+        String ("version ") + JucePlugin_VersionString + T ("  ·  vocoder temps réel (voix + porteuse midi / auto / sidechain)"),
+        T ("formats : vst3, au (mac), standalone  ·  macos + windows"),
+        T ("latence actuelle : ") + (nl ? String ("0 ms (no latency)") : String (proc.uiLatencyMs.load(), 1) + T (" ms (hq, compensée par le daw)")),
+        T ("compilé le ") + [] {
+            // __DATE__ = "Dec  8 2026" -> "8 déc. 2026"
+            const auto d = StringArray::fromTokens (__DATE__, " ", "");
+            const char* en[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+            const char* fr[] = { "janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc." };
+            for (int i = 0; i < 12 && d.size() == 3; ++i)
+                if (d[0] == en[i]) return d[1] + " " + T (fr[i]) + " " + d[2];
+            return String (__DATE__);
+        }(),
+        {},
+        T ("raccourcis :"),
+        T ("· potard : glisser = régler, ctrl / cmd / maj + glisser = réglage fin"),
+        T ("· double-clic = valeur par défaut, clic droit = taper une valeur"),
+        T ("· glisser un .mid sur la fenêtre = l'importer ; un .preset = l'importer"),
+        T ("· piano roll : p crayon, e sélection, q quantize, ctrl+z annuler"),
+        T ("· coin en bas à droite : redimensionner (taille gardée avec le projet)"),
+        {},
+        T ("documentation : github.com/rushalaprod-cyber/vck"),
+    };
+    g.setFont (venom::font (13.f * s));
+    for (auto& l : lines)
+    {
+        g.setColour (l.startsWith ("raccourcis") || l.startsWith ("version") ? venom::text : venom::dim);
+        g.drawFittedText (l, a.removeFromTop (24.f * s).toNearestInt(), Justification::centredLeft, 1, 0.8f);
+    }
+    g.setColour (venom::dim.withAlpha (0.7f));
+    g.setFont (venom::font (11.f * s));
+    g.drawText (T ("clic pour fermer"), a, Justification::bottomRight);
 }

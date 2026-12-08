@@ -907,7 +907,7 @@ int main()
         setP (p, "source", 0);
         render (p, fs, 1.0, true);
         std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
-        ed->setSize (1240, 880);
+        ed->setSize (1240, 920);
         for (int i = 0; i < 30; ++i) MessageManager::getInstance()->runDispatchLoopUntil (20);
         const char* names[5] = { "interface", "carrier", "auto", "doubler", "effects" };
         for (int pg = 0; pg < 5; ++pg)
@@ -950,6 +950,112 @@ int main()
         const float n2 = p.apvts.getRawParameterValue ("dblDetune2")->load(), n3 = p.apvts.getRawParameterValue ("dblDetune3")->load();
         std::printf ("  LINK : voix 2 %.1f -> %.1f ct, voix 3 %.1f -> %.1f ct\n", d2, n2, d3, n3);
         CHECK (std::abs (n2 - d2 * 2.f) < 0.3f && std::abs (n3 - d3 * 2.f) < 0.3f, "LINK du doubleur");
+        ed.reset();
+    }
+
+    std::printf ("== 1.2.1 : fenetre (taille d'ouverture, limites, menu, chevauchements)\n");
+    {
+        auto pump = [] (int n) { for (int i = 0; i < n; ++i) MessageManager::getInstance()->runDispatchLoopUntil (10); };
+        auto snap = [&] (Component& c, const String& name)
+        {
+            auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f);
+            auto png = File::getCurrentWorkingDirectory().getChildFile ("dist").getChildFile (name);
+            png.getParentDirectory().createDirectory();
+            png.deleteFile();
+            FileOutputStream os (png);
+            PNGImageFormat().writeImageToStream (img, os);
+        };
+        VckProcessor p;
+        p.setPlayConfigDetails (2, 2, fs, 480);
+        p.prepareToPlay (fs, 480);
+        const auto def = VckEditor::validSize (0);
+        // 1) ouverture : taille compacte par defaut (75 % = 930 x 690), sauf ecran plus petit
+        std::unique_ptr<AudioProcessorEditor> ed (p.createEditor());
+        auto* ve = dynamic_cast<VckEditor*> (ed.get());
+        CHECK (ve != nullptr, "editeur vck");
+        pump (5);
+        std::printf ("  ouverture : %d x %d (defaut %d x %d)\n", ed->getWidth(), ed->getHeight(), def.getWidth(), def.getHeight());
+        CHECK (def.getWidth() <= 930 && def.getWidth() >= VckEditor::sizeForScale (VckEditor::minScale).getWidth(), "taille par defaut compacte");
+        CHECK (ed->getBounds() == def, "ouverture a la taille par defaut");
+        // taille du projet gardee a la reouverture (et pas ecrasee pendant la construction)
+        ed->setSize (1085, 805);
+        ed.reset();
+        ed.reset (p.createEditor());
+        ve = dynamic_cast<VckEditor*> (ed.get());
+        pump (3);
+        std::printf ("  reouverture : %d x %d (projet : 1085 x 805)\n", ed->getWidth(), ed->getHeight());
+        CHECK (ed->getWidth() == 1085 && p.editorWidth.load() == 1085, "taille du projet a la reouverture");
+        // 2) tailles invalides -> taille par defaut ; limites et proportions tenues
+        CHECK (VckEditor::validSize (-5) == def && VckEditor::validSize (99999) == def && VckEditor::validSize (12) == def, "taille invalide -> defaut");
+        ed->setBoundsConstrained ({ 0, 0, 100, 100 });
+        const auto mn = ed->getBounds();
+        ed->setBoundsConstrained ({ 0, 0, 6000, 6000 });
+        const auto mx = ed->getBounds();
+        std::printf ("  limites : %d x %d -> %d x %d\n", mn.getWidth(), mn.getHeight(), mx.getWidth(), mx.getHeight());
+        CHECK (mn.getWidth() >= 868 && mn.getHeight() >= 644 && mx.getWidth() <= 1860 && mx.getHeight() <= 1380, "limites de taille");
+        CHECK (std::abs ((float) mn.getWidth() / (float) mn.getHeight() - 1240.f / 920.f) < 0.01f
+               && std::abs ((float) mx.getWidth() / (float) mx.getHeight() - 1240.f / 920.f) < 0.01f, "proportions gardees");
+        // 3) la taille suit le projet (etat du plugin)
+        ed->setSize (1240, 920);
+        CHECK (p.editorWidth.load() == 1240, "taille notee dans l'etat");
+        // 4) menu : tailles, look, aide, a propos, presets
+        int menuOk = 0;
+        for (int i = 0; i < VckEditor::numMenuScales; ++i)
+        {
+            ve->handleMenu (100 + i);
+            menuOk += ed->getWidth() == VckEditor::sizeForScale (VckEditor::menuScales[i]).getWidth() ? 1 : 0;
+        }
+        const int lookBefore = venom::currentLook();
+        ve->handleMenu (200 + (lookBefore + 3) % venom::numLooks);
+        menuOk += venom::currentLook() == (lookBefore + 3) % venom::numLooks ? 1 : 0;
+        ve->handleMenu (200 + lookBefore);
+        const bool helpBefore = ve->isHelpEnabled();
+        ve->handleMenu (6); menuOk += ve->isHelpEnabled() != helpBefore ? 1 : 0;
+        ve->handleMenu (6);
+        ve->handleMenu (8); menuOk += ve->isAboutVisible() ? 1 : 0;
+        ve->handleMenu (1); menuOk += ve->isBrowserVisible() && ! ve->isAboutVisible() ? 1 : 0;
+        ve->showBrowser (false);
+        std::printf ("  menu : %d / %d actions verifiees (tailles, look, aide, a propos, presets)\n", menuOk, VckEditor::numMenuScales + 4);
+        CHECK (menuOk == VckEditor::numMenuScales + 4, "menu");
+        // 5) a chaque taille et sur chaque page : tout est dans la fenetre, aucun controle n'en recouvre un autre
+        int problems = 0;
+        for (float sc : { 0.70f, 0.75f, 1.0f, 1.5f })
+        {
+            ve->setScale (sc);
+            for (int pg = 0; pg < 5; ++pg)
+            {
+                ve->setPage (pg);
+                std::vector<Component*> vis;
+                for (auto* c : ed->getChildren())
+                    if (c->isVisible() && c->getWidth() > 0 && c->getHeight() > 0) vis.push_back (c);
+                for (auto* c : vis)
+                    if (! ed->getLocalBounds().contains (c->getBounds()))
+                    {
+                        ++problems;
+                        std::printf ("    hors fenetre (%.2f, page %d) : %s\n", sc, pg, c->getComponentID().toRawUTF8());
+                    }
+                for (size_t i = 0; i < vis.size(); ++i)
+                    for (size_t j = i + 1; j < vis.size(); ++j)
+                    {
+                        const auto r = vis[i]->getBounds().getIntersection (vis[j]->getBounds());
+                        if (r.getWidth() > 1 && r.getHeight() > 1)
+                        {
+                            ++problems;
+                            std::printf ("    chevauchement (%.2f, page %d) : %s / %s  [%s] [%s]\n", sc, pg,
+                                         typeid (*vis[i]).name(), typeid (*vis[j]).name(),
+                                         vis[i]->getBounds().toString().toRawUTF8(), vis[j]->getBounds().toString().toRawUTF8());
+                        }
+                    }
+            }
+        }
+        std::printf ("  4 tailles x 5 pages : %d probleme(s) de placement\n", problems);
+        CHECK (problems == 0, "placement a toutes les tailles");
+        ve->setPage (0);
+        ve->setScale (0.70f); pump (5); snap (*ed, "apercu-taille-70.png");
+        ve->setScale (0.75f); pump (5); snap (*ed, "apercu-taille-75-ouverture.png");
+        ve->setScale (1.50f); pump (5); snap (*ed, "apercu-taille-150.png");
+        ve->setScale (1.0f); ve->handleMenu (8); pump (5); snap (*ed, "apercu-a-propos.png");
+        ve->showAbout (false);
         ed.reset();
     }
 

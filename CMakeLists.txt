@@ -6,7 +6,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "" FORCE)
 endif()
 
-project(vck VERSION 1.2.0)
+project(vck VERSION 1.2.1)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -44,14 +44,19 @@ juce_add_plugin(vck
     AU_MAIN_TYPE kAudioUnitType_MusicEffect
     COPY_PLUGIN_AFTER_BUILD FALSE)
 
-juce_add_binary_data(vckAssets SOURCES assets/raven.png assets/cover.jpg)
+# Ecosysteme : module de skin partage (copie de ecosysteme/juce/eco_skin, spec 1, module 1.0.0)
+juce_add_module(modules/eco_skin)
+
+# Police Aldine de la charte VENOM (Source/ui/Venom.*)
+juce_add_binary_data(vckAssets SOURCES assets/aldine.otf)
 
 set(VCK_SOURCES
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
     Source/Widgets.cpp
     Source/ClipEditor.cpp
-    Source/Presets.cpp)
+    Source/Presets.cpp
+    Source/ui/Venom.cpp)
 
 target_sources(vck PRIVATE ${VCK_SOURCES})
 
@@ -67,6 +72,7 @@ endif()
 target_link_libraries(vck
     PRIVATE
         vckAssets
+        eco_skin
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC
@@ -87,7 +93,7 @@ if(VCK_TESTS)
         target_link_options(vckTest PRIVATE /STACK:16777216)
     endif()
     target_link_libraries(vckTest PRIVATE
-        vckAssets
+        vckAssets eco_skin
         juce::juce_audio_utils juce::juce_dsp
         juce::juce_recommended_config_flags)
 
@@ -112,12 +118,12 @@ if(VCK_TESTS)
         target_link_options(vckRtCheck PRIVATE /STACK:16777216)
     endif()
     target_link_libraries(vckRtCheck PRIVATE
-        vckAssets
+        vckAssets eco_skin
         juce::juce_audio_utils juce::juce_dsp
         juce::juce_recommended_config_flags)
 
     target_link_libraries(vckRender PRIVATE
-        vckAssets
+        vckAssets eco_skin
         juce::juce_audio_utils juce::juce_dsp
         juce::juce_recommended_config_flags)
 endif()

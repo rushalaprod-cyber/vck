@@ -532,7 +532,7 @@ void ClipRoll::paint (juce::Graphics& g)
         {
             g.setColour (Colour (0xff05080d));
             g.setFont (ui::font (std::min (11.f, r.getHeight() - 1.f), true));
-            g.drawText (noteName ((float) n.note), r.reduced (4.f, 0.f), Justification::centredLeft, false);
+            g.drawText (venom::lower (noteName ((float) n.note)), r.reduced (4.f, 0.f), Justification::centredLeft, false);
         }
     }
     if (! rubber.isEmpty())
@@ -553,10 +553,10 @@ void ClipRoll::paint (juce::Graphics& g)
     {
         g.setColour (ui::text);
         g.setFont (ui::font (15.f, true));
-        g.drawText (T ("Écris ta mélodie ou tes accords au crayon, ou glisse un fichier .mid"), grid.withTrimmedBottom (24.f), Justification::centred);
+        g.drawText (venom::lower (T ("Écris ta mélodie ou tes accords au crayon, ou glisse un fichier .mid")), grid.withTrimmedBottom (24.f), Justification::centred);
         g.setColour (ui::dim);
         g.setFont (ui::font (12.f));
-        g.drawText (T ("clic = note · bord droit = longueur · clic droit = effacer · Ctrl + glisser = sélection · molette = défiler, Ctrl + molette = zoom"),
+        g.drawText (venom::lower (T ("clic = note · bord droit = longueur · clic droit = effacer · Ctrl + glisser = sélection · molette = défiler, Ctrl + molette = zoom")),
                     grid.withTrimmedTop (34.f), Justification::centred);
     }
     g.restoreState();
@@ -616,7 +616,7 @@ void ClipRoll::paint (juce::Graphics& g)
         {
             g.setColour (Colour (0xff1d2733));
             g.setFont (ui::font (jlimit (8.f, 11.f, rowH * 0.85f), true));
-            g.drawText (noteName ((float) p), keyR.reduced (4.f, 0.f), Justification::centredRight);
+            g.drawText (venom::lower (noteName ((float) p)), keyR.reduced (4.f, 0.f), Justification::centredRight);
         }
     }
     g.restoreState();
@@ -626,7 +626,7 @@ void ClipRoll::paint (juce::Graphics& g)
     g.setColour (ui::panel); g.fillRect (va.withX (0.f).withWidth ((float) getWidth()));
     g.setColour (ui::edge); g.drawHorizontalLine ((int) va.getY(), 0.f, (float) getWidth());
     g.setColour (ui::dim); g.setFont (ui::font (10.f, true));
-    g.drawFittedText (T ("VÉLOCITÉ"), Rectangle<int> (4, (int) va.getY() + 4, (int) keyW - 8, 30), Justification::topRight, 2);
+    g.drawFittedText (venom::lower (T ("VÉLOCITÉ")), Rectangle<int> (4, (int) va.getY() + 4, (int) keyW - 8, 30), Justification::topRight, 2);
     g.saveState();
     g.reduceClipRegion (va.toNearestInt());
     const bool anySel = numSelected() > 0;
@@ -645,10 +645,10 @@ void ClipRoll::paint (juce::Graphics& g)
 //==============================================================================
 ClipEditorPage::ClipEditorPage (VckProcessor& p)
     : roll (p),
-      gate (p.apvts, "clipGate", T ("GATE : longueur jouée de chaque note (100 % = comme écrite, moins = plus piqué, plus = plus lié). Glisse pour changer.")),
-      transpose (p.apvts, "transpose", T ("Transposition du clip (demi-tons).")),
-      playPill (p.apvts, "clipOn", "PLAY", ui::pink, T ("Joue le clip.")),
-      loopPill (p.apvts, "loop", "LOOP", ui::pink, T ("Boucle le clip.")),
+      gate (p.apvts, "clipGate", "gate", T ("GATE : longueur jouée de chaque note (100 % = comme écrite, moins = plus piqué, plus = plus lié). Glisse pour changer.")),
+      transpose (p.apvts, "transpose", "transp.", T ("Transposition du clip (demi-tons).")),
+      playPill (p.apvts, "clipOn", "PLAY", T ("Joue le clip.")),
+      loopPill (p.apvts, "loop", "LOOP", T ("Boucle le clip.")),
       proc (p)
 {
     addAndMakeVisible (roll);
@@ -760,18 +760,18 @@ void ClipEditorPage::paint (juce::Graphics& g)
     drawPanelTitle (g, panel.toFloat(), "PIANO ROLL", ui::pink, s);
     g.setColour (ui::text);
     g.setFont (ui::font (12.f * s, true, 0.08f));
-    g.drawText (juce::String (roll.lengthBars()) + (roll.lengthBars() > 1 ? " MESURES" : " MESURE"), lenArea, juce::Justification::centred);
+    g.drawText (juce::String (roll.lengthBars()) + (roll.lengthBars() > 1 ? " mesures" : " mesure"), lenArea, juce::Justification::centred);
     auto tagFor = [&] (juce::Component& c, const char* t)
     {
         g.setColour (ui::dim);
         g.setFont (ui::font (8.5f * s, true, 0.3f));
-        g.drawText (T (t), c.getBounds().translated (0, -juce::roundToInt (12 * s)).withHeight (juce::roundToInt (11 * s)), juce::Justification::centred);
+        g.drawText (venom::lower (T (t)), c.getBounds().translated (0, -juce::roundToInt (12 * s)).withHeight (juce::roundToInt (11 * s)), juce::Justification::centred);
     };
     tagFor (gate, "GATE"); tagFor (transpose, "TRANSP."); tagFor (snapBox, "GRILLE");
     g.setColour (ui::dim);
     g.setFont (ui::font (10.5f * s));
     const auto bpm = proc.uiBpm.load();
-    g.drawText (juce::String (roll.numNotes()) + " notes   -   " + juce::String (bpm, 1) + (proc.uiHostSync.load() ? " BPM (DAW)" : " BPM (FREE)")
-                    + T ("   -   tout est en mesures : le clip suit le tempo du morceau.   Ctrl+Z annule, Q quantize, P crayon, E sélection, Suppr efface"),
+    g.drawText (venom::lower (juce::String (roll.numNotes()) + " notes   -   " + juce::String (bpm, 1) + (proc.uiHostSync.load() ? " BPM (DAW)" : " BPM (FREE)")
+                    + T ("   -   tout est en mesures : le clip suit le tempo du morceau.   Ctrl+Z annule, Q quantize, P crayon, E sélection, Suppr efface")),
                 infoArea, juce::Justification::centredLeft);
 }

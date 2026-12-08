@@ -1,5 +1,4 @@
 #include "PluginEditor.h"
-#include <BinaryData.h>
 #ifndef JucePlugin_VersionString
  #define JucePlugin_VersionString "dev"
 #endif
@@ -8,282 +7,63 @@
 using namespace uidraw;
 
 //==============================================================================
-VckLookAndFeel::VckLookAndFeel()
-{
-    using namespace juce;
-    setColour (ResizableWindow::backgroundColourId, ui::bg);
-    setColour (Label::textColourId, ui::text);
-    setColour (Slider::rotarySliderFillColourId, ui::violet);
-    setColour (ComboBox::backgroundColourId, ui::panel);
-    setColour (ComboBox::outlineColourId, ui::edge);
-    setColour (ComboBox::textColourId, ui::text);
-    setColour (ComboBox::arrowColourId, ui::dim);
-    setColour (PopupMenu::backgroundColourId, Colour (0xff0b0f16));
-    setColour (PopupMenu::highlightedBackgroundColourId, ui::violet.withAlpha (0.35f));
-    setColour (PopupMenu::textColourId, ui::text);
-    setColour (PopupMenu::highlightedTextColourId, Colours::white);
-    setColour (PopupMenu::headerTextColourId, ui::cyan);
-    setColour (TextButton::buttonColourId, ui::panel);
-    setColour (TextButton::buttonOnColourId, ui::violet);
-    setColour (TextButton::textColourOffId, ui::text.withAlpha (0.8f));
-    setColour (TextButton::textColourOnId, Colours::white);
-    setColour (TooltipWindow::backgroundColourId, Colour (0xff0b0f16));
-    setColour (TooltipWindow::textColourId, ui::text);
-    setColour (TooltipWindow::outlineColourId, ui::edge);
-    setColour (AlertWindow::backgroundColourId, Colour (0xff0b0f16));
-    setColour (AlertWindow::textColourId, ui::text);
-    setColour (AlertWindow::outlineColourId, ui::edge);
-    setColour (TextEditor::backgroundColourId, ui::bg);
-    setColour (TextEditor::textColourId, ui::text);
-    setColour (TextEditor::outlineColourId, ui::edge);
-    setColour (TextEditor::focusedOutlineColourId, ui::violet);
-}
-
-void VckLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
-                                       float startAngle, float endAngle, juce::Slider& slider)
-{
-    using namespace juce;
-    const float size = (float) jmin (w, h);
-    auto b = Rectangle<float> ((float) x, (float) y, (float) w, (float) h).withSizeKeepingCentre (size, size).reduced (size * 0.05f);
-    const float radius = b.getWidth() * 0.5f;
-    if (radius < 8.f) return;
-    const auto c = b.getCentre();
-    const float lw = jmax (2.5f, radius * 0.085f);
-    const float arcR = radius - lw;
-    const auto fill = slider.findColour (Slider::rotarySliderFillColourId);
-    const auto fill2 = fill.withRotatedHue (-0.09f).brighter (0.25f);
-    const PathStrokeType stroke (lw, PathStrokeType::curved, PathStrokeType::rounded);
-
-    for (int i = 0; i <= 30; ++i)
-    {
-        const float a = startAngle + (float) i / 30.f * (endAngle - startAngle);
-        const auto pt = c.getPointOnCircumference (radius - lw * 0.1f + lw * 0.55f, a);
-        const float d = (i % 5 == 0) ? lw * 0.30f : lw * 0.16f;
-        g.setColour (ui::dim.withAlpha (i % 5 == 0 ? 0.55f : 0.3f));
-        g.fillEllipse (pt.x - d, pt.y - d, d * 2.f, d * 2.f);
-    }
-    Path trackPath;
-    trackPath.addCentredArc (c.x, c.y, arcR, arcR, 0.f, startAngle, endAngle, true);
-    g.setColour (ui::track);
-    g.strokePath (trackPath, stroke);
-
-    float zero = 0.f;
-    if (slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0)
-        zero = (float) slider.valueToProportionOfLength (0.0);
-    const float a0 = startAngle + zero * (endAngle - startAngle);
-    const float a1 = startAngle + pos * (endAngle - startAngle);
-    if (std::abs (a1 - a0) > 0.002f)
-    {
-        Path val;
-        val.addCentredArc (c.x, c.y, arcR, arcR, 0.f, jmin (a0, a1), jmax (a0, a1), true);
-        for (int i = 4; i >= 1; --i)
-        {
-            g.setColour (fill.withAlpha (0.055f));
-            g.strokePath (val, PathStrokeType (lw * (1.f + (float) i * 0.9f), PathStrokeType::curved, PathStrokeType::rounded));
-        }
-        g.setGradientFill (ColourGradient (fill, b.getX(), b.getBottom(), fill2, b.getRight(), b.getY(), false));
-        g.strokePath (val, stroke);
-    }
-    const float kr = arcR - lw * 1.75f;
-    g.setColour (Colours::black.withAlpha (0.55f));
-    g.fillEllipse (c.x - kr, c.y - kr + kr * 0.08f, kr * 2.f, kr * 2.f);
-    g.setGradientFill (ColourGradient (Colour (0xff27303c), c.x - kr * 0.3f, c.y - kr * 0.7f,
-                                       Colour (0xff05070a), c.x + kr * 0.4f, c.y + kr, true));
-    g.fillEllipse (c.x - kr, c.y - kr, kr * 2.f, kr * 2.f);
-    g.setGradientFill (ColourGradient (Colours::white.withAlpha (0.18f), c.x, c.y - kr,
-                                       Colours::white.withAlpha (0.0f), c.x, c.y + kr, false));
-    g.drawEllipse (c.x - kr, c.y - kr, kr * 2.f, kr * 2.f, 1.f);
-    g.setColour (fill.withAlpha (0.10f));
-    g.drawEllipse (c.x - kr * 0.80f, c.y - kr * 0.80f, kr * 1.6f, kr * 1.6f, 1.f);
-    g.setColour (Colours::black.withAlpha (0.6f));
-    g.drawEllipse (c.x - kr - 1.5f, c.y - kr - 1.5f, kr * 2.f + 3.f, kr * 2.f + 3.f, 1.2f);
-    const auto p0 = c.getPointOnCircumference (kr * 0.62f, a1), p1 = c.getPointOnCircumference (kr * 0.93f, a1);
-    const float bw = jmax (1.6f, lw * 0.32f);
-    g.setColour (fill.withAlpha (0.30f));
-    g.drawLine ({ p0, p1 }, bw * 3.2f);
-    g.setColour (Colours::white.withAlpha (0.95f));
-    g.drawLine ({ p0, p1 }, bw);
-    const auto txt = slider.getTextFromValue (slider.getValue());
-    g.setColour (ui::text);
-    g.setFont (ui::font (jmax (8.5f, kr * 0.30f), true));
-    g.drawFittedText (txt, Rectangle<float> (kr * 1.5f, kr * 0.6f).withCentre (c).toNearestInt(),
-                      Justification::centred, 1, 0.8f);
-}
-
+// Champs numeriques (BPM, transposition, GATE) : barre fine VENOM, valeur au centre
 void VckLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int w, int h, float pos, float, float,
                                        juce::Slider::SliderStyle, juce::Slider& s)
 {
     using namespace juce;
-    auto r = Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (3.f);
-    const float rad = jmin (4.f, r.getHeight() * 0.2f);
-    const auto accent = s.findColour (Slider::rotarySliderFillColourId);
-    g.setColour (Colour (0xff0b0f15));
+    auto r = Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (2.f);
+    const float rad = r.getHeight() * 0.5f;
+    g.setColour (venom::panel);
     g.fillRoundedRectangle (r, rad);
-    auto fillR = r.withWidth (jmax (0.f, pos - r.getX()));
-    g.setColour (accent.withAlpha (0.22f));
-    g.fillRoundedRectangle (fillR, rad);
-    g.setColour (accent.withAlpha (s.isMouseOverOrDragging() ? 0.8f : 0.4f));
+    {
+        Graphics::ScopedSaveState ss (g);
+        Path clip;
+        clip.addRoundedRectangle (r, rad);
+        g.reduceClipRegion (clip);
+        g.setColour (venom::accent.withAlpha (0.28f));
+        g.fillRect (r.withWidth (jmax (0.f, pos - r.getX())));
+    }
+    g.setColour (s.isMouseOverOrDragging() ? venom::accent : venom::edge);
     g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.f);
-    g.setColour (ui::text);
-    g.setFont (ui::font (jlimit (8.f, 15.f, r.getHeight() * 0.42f), true, 0.05f));
-    g.drawFittedText (s.getTextFromValue (s.getValue()), r.toNearestInt(), Justification::centred, 1, 0.7f);
+    g.setColour (venom::text);
+    g.setFont (venom::font (jlimit (8.f, 15.f, r.getHeight() * 0.44f)));
+    g.drawFittedText (venom::lower (s.getTextFromValue (s.getValue())), r.toNearestInt(), Justification::centred, 1, 0.7f);
 }
 
-void VckLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool hover, bool down)
+// Poignee de redimensionnement : trois traits fins, discrets, en bas a droite
+void VckLookAndFeel::drawCornerResizer (juce::Graphics& g, int w, int h, bool over, bool dragging)
 {
     using namespace juce;
-    auto r = b.getLocalBounds().toFloat().reduced (3.f);
-    const float rad = jmin (4.f, r.getHeight() * 0.2f);
-    const auto accent = b.findColour (TextButton::buttonOnColourId);
-    const float alpha = b.isEnabled() ? 1.f : 0.35f;
-    // Onglets : plaques gravees, l'onglet actif est souligne d'un trait de lumiere (ravenn)
-    if (b.getProperties().contains ("tab"))
+    g.setColour ((over || dragging ? venom::text : venom::dim).withAlpha (over || dragging ? 0.9f : 0.45f));
+    const float s = (float) jmin (w, h);
+    for (int i = 1; i <= 3; ++i)
     {
-        const bool on = b.getToggleState();
-        g.setGradientFill (ColourGradient (Colour (on ? 0xff121a26 : 0xff080b10).withAlpha (0.92f), r.getX(), r.getY(),
-                                           Colour (0xff030406).withAlpha (0.92f), r.getX(), r.getBottom(), false));
-        g.fillRect (r);
-        g.setColour (ui::edge.brighter (hover ? 0.5f : 0.f));
-        g.drawRect (r, 1.f);
-        if (on)
-        {
-            auto line = r.removeFromBottom (2.f);
-            g.setGradientFill (ColourGradient (accent.withAlpha (0.f), line.getX(), 0, accent, line.getCentreX(), 0, true));
-            g.fillRect (line);
-            g.setColour (accent.withAlpha (0.12f));
-            g.fillRect (r.removeFromBottom (6.f));
-        }
-        return;
-    }
-    if (b.getToggleState())
-    {
-        for (int i = 3; i >= 1; --i)
-        {
-            g.setColour (accent.withAlpha (0.10f * alpha));
-            g.fillRoundedRectangle (r.expanded ((float) i), rad + (float) i);
-        }
-        g.setGradientFill (ColourGradient (accent.brighter (0.3f).withMultipliedAlpha (alpha), r.getX(), r.getY(),
-                                           accent.darker (0.45f).withMultipliedAlpha (alpha), r.getX(), r.getBottom(), false));
-        g.fillRoundedRectangle (r, rad);
-        g.setColour (Colours::white.withAlpha (0.22f * alpha));
-        g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.f);
-    }
-    else
-    {
-        g.setColour (Colour (0xff0b0f15).brighter (hover ? 0.12f : 0.f).withMultipliedAlpha (alpha));
-        g.fillRoundedRectangle (r, rad);
-        g.setColour (accent.withAlpha ((hover ? 0.75f : 0.32f) * alpha));
-        g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.f);
-    }
-    if (down)
-    {
-        g.setColour (Colours::white.withAlpha (0.10f));
-        g.fillRoundedRectangle (r, rad);
+        const float d = s * 0.28f * (float) i;
+        g.drawLine ((float) w - d, (float) h - 1.5f, (float) w - 1.5f, (float) h - d, 1.f);
     }
 }
-
-void VckLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool)
-{
-    using namespace juce;
-    auto col = b.findColour (b.getToggleState() ? TextButton::textColourOnId : TextButton::textColourOffId);
-    if (b.getProperties().contains ("tab"))
-        col = b.getToggleState() ? Colours::white : ui::dim;
-    else if (b.getToggleState() && b.findColour (TextButton::buttonOnColourId).getPerceivedBrightness() > 0.7f)
-        col = Colour (0xff05080d);
-    col = col.withMultipliedAlpha (b.isEnabled() ? 1.f : 0.4f);
-    g.setColour (col);
-    const float h = (float) b.getHeight();
-    auto f = ui::font (jlimit (8.f, 16.f, h * 0.36f), true, 0.08f);
-    const float w = (float) b.getWidth();
-    int padX = jmax (6, roundToInt (h * 0.28f));
-    const int padY = jmax (2, roundToInt (h * 0.12f));
-    const auto text = b.getButtonText();
-    auto textW = [&] { GlyphArrangement ga; ga.addLineOfText (f, text, 0.f, 0.f); return ga.getBoundingBox (0, -1, true).getWidth(); };
-    float tw = textW();
-    if (tw > w - 2.f * (float) padX)
-    {
-        padX = jmax (3, roundToInt (h * 0.14f));
-        const float avail = w - 2.f * (float) padX;
-        if (tw > avail && tw > 0.f) f = f.withHeight (jmax (7.f, f.getHeight() * avail / tw));
-    }
-    g.setFont (f);
-    g.drawFittedText (text, b.getLocalBounds().reduced (padX, padY), Justification::centred, 1, 0.7f);
-}
-
-void VckLookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box)
-{
-    using namespace juce;
-    auto r = Rectangle<float> (0, 0, (float) w, (float) h).reduced (3.f);
-    const float rad = jmin (4.f, r.getHeight() * 0.2f);
-    g.setColour (Colour (0xff0b0f15));
-    g.fillRoundedRectangle (r, rad);
-    g.setColour (ui::violet.withAlpha (box.isMouseOver (true) ? 0.7f : 0.35f));
-    g.drawRoundedRectangle (r.reduced (0.5f), rad, 1.f);
-    Path arrow;
-    const float ax = r.getRight() - r.getHeight() * 0.5f - 6.f, ay = r.getCentreY();
-    const float as = jmax (3.f, r.getHeight() * 0.12f);
-    arrow.startNewSubPath (ax - as, ay - as * 0.5f);
-    arrow.lineTo (ax, ay + as * 0.5f);
-    arrow.lineTo (ax + as, ay - as * 0.5f);
-    g.setColour (ui::dim);
-    g.strokePath (arrow, PathStrokeType (1.5f, PathStrokeType::curved, PathStrokeType::rounded));
-}
-
-void VckLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
-{
-    label.setBounds (box.getLocalBounds().reduced (box.getHeight() / 2, 1).withTrimmedRight (box.getHeight() / 3));
-    label.setFont (getComboBoxFont (box));
-}
-juce::Font VckLookAndFeel::getComboBoxFont (juce::ComboBox& b) { return ui::font (juce::jlimit (9.f, 18.f, (float) b.getHeight() * 0.42f), true); }
-juce::Font VckLookAndFeel::getPopupMenuFont() { return ui::font (15.f); }
-juce::Font VckLookAndFeel::getLabelFont (juce::Label& l) { return ui::font (juce::jlimit (9.f, 22.f, (float) l.getHeight() * 0.7f)); }
 
 //==============================================================================
-NeonKnob::NeonKnob (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& t,
-                    juce::Colour c, const juce::String& tip)
+ValueBox::ValueBox (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& t, const juce::String& tip)
     : title (t)
-{
-    slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    slider.setColour (juce::Slider::rotarySliderFillColourId, c);
-    slider.setTooltip (tip);
-    slider.setMouseDragSensitivity (220);
-    addAndMakeVisible (slider);
-    att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, id, slider);
-    if (auto* prm = s.getParameter (id))
-        slider.setDoubleClickReturnValue (true, prm->convertFrom0to1 (prm->getDefaultValue()));
-}
-void NeonKnob::resized()
-{
-    auto r = getLocalBounds();
-    r.removeFromBottom (juce::jmax (14, getHeight() / 7));
-    slider.setBounds (r);
-}
-void NeonKnob::paint (juce::Graphics& g)
-{
-    const int lh = juce::jmax (14, getHeight() / 7);
-    auto r = getLocalBounds().removeFromBottom (lh);
-    g.setColour (ui::text.withAlpha (0.78f));
-    g.setFont (ui::font (juce::jlimit (8.f, 14.f, (float) lh * 0.72f), true, 0.16f));
-    g.drawFittedText (title, r, juce::Justification::centred, 1, 0.7f);
-}
-
-ValueBox::ValueBox (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& tip)
 {
     slider.setSliderStyle (juce::Slider::LinearBar);
     slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    slider.setColour (juce::Slider::rotarySliderFillColourId, ui::pink);
     slider.setSliderSnapsToMousePosition (false);
     slider.setVelocityBasedMode (false);
     slider.setMouseDragSensitivity (300);
     slider.setTooltip (tip);
+    slider.getProperties().set ("title", t);
+    setTooltip (tip);
+    getProperties().set ("title", t);
     addAndMakeVisible (slider);
     att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, id, slider);
     if (auto* prm = s.getParameter (id))
         slider.setDoubleClickReturnValue (true, prm->convertFrom0to1 (prm->getDefaultValue()));
 }
 
-Segmented::Segmented (juce::AudioProcessorValueTreeState& s, const juce::String& id, juce::Colour c,
+Segmented::Segmented (juce::AudioProcessorValueTreeState& s, const juce::String& id, juce::Colour,
                       const juce::String& tip, juce::StringArray labels)
 {
     auto* prm = dynamic_cast<juce::AudioParameterChoice*> (s.getParameter (id));
@@ -292,8 +72,8 @@ Segmented::Segmented (juce::AudioProcessorValueTreeState& s, const juce::String&
     for (int i = 0; i < labels.size(); ++i)
     {
         auto* b = buttons.add (new juce::TextButton (labels[i]));
-        b->setColour (juce::TextButton::buttonOnColourId, c);
         b->setTooltip (tip);
+        b->getProperties().set ("title", prm->getName (40));
         b->onClick = [this, i] { attachment->setValueAsCompleteGesture ((float) i); };
         addAndMakeVisible (b);
     }
@@ -309,19 +89,18 @@ void Segmented::resized()
     auto r = getLocalBounds();
     const int n = buttons.size();
     if (n == 0) return;
-    const int cols = columns > 0 ? columns : n, rows = (n + cols - 1) / cols, gap = 1;
+    const int cols = columns > 0 ? columns : n, rows = (n + cols - 1) / cols, gap = 2;
     const int w = (r.getWidth() - gap * (cols - 1)) / cols, h = (r.getHeight() - gap * (rows - 1)) / rows;
     for (int i = 0; i < n; ++i)
         buttons[i]->setBounds (r.getX() + (i % cols) * (w + gap), r.getY() + (i / cols) * (h + gap), w, h);
 }
 
-Pill::Pill (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& text,
-            juce::Colour c, const juce::String& tip)
+Pill::Pill (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& text, const juce::String& tip)
 {
     button.setButtonText (text);
     button.setClickingTogglesState (true);
-    button.setColour (juce::TextButton::buttonOnColourId, c);
     button.setTooltip (tip);
+    button.getProperties().set ("title", text);
     addAndMakeVisible (button);
     att = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (s, id, button);
 }
@@ -329,29 +108,16 @@ Pill::Pill (juce::AudioProcessorValueTreeState& s, const juce::String& id, const
 ChoiceBox::ChoiceBox (juce::AudioProcessorValueTreeState& s, const juce::String& id, const juce::String& tip)
 {
     if (auto* prm = dynamic_cast<juce::AudioParameterChoice*> (s.getParameter (id)))
-        box.addItemList (prm->choices, 1);
+    {
+        juce::StringArray low;
+        for (auto& c : prm->choices) low.add (venom::lower (c));
+        box.addItemList (low, 1);
+        box.getProperties().set ("title", prm->getName (40));
+    }
     box.setTooltip (tip);
     box.setJustificationType (juce::Justification::centred);
     addAndMakeVisible (box);
     att = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (s, id, box);
-}
-
-juce::Image ui::blurred (const juce::Image& src, int w, int h, int smallSize)
-{
-    using namespace juce;
-    if (! src.isValid() || w <= 0 || h <= 0) return {};
-    const float sa = (float) src.getWidth() / (float) src.getHeight(), da = (float) w / (float) h;
-    Rectangle<int> crop = sa > da ? Rectangle<int> ((int) ((float) src.getHeight() * da), src.getHeight())
-                                  : Rectangle<int> (src.getWidth(), (int) ((float) src.getWidth() / da));
-    crop = crop.withCentre (src.getBounds().getCentre());
-    auto small = src.getClippedImage (crop).rescaled (jmax (4, (int) ((float) smallSize * jmax (1.f, da))), smallSize,
-                                                      Graphics::highResamplingQuality);
-    auto mid = small.rescaled (small.getWidth() * 4, small.getHeight() * 4, Graphics::highResamplingQuality);
-    mid = mid.convertedToFormat (Image::ARGB);
-    ImageConvolutionKernel k (9);
-    k.createGaussianBlur (3.5f);
-    k.applyToImage (mid, mid, mid.getBounds());
-    return mid.rescaled (w, h, Graphics::highResamplingQuality);
 }
 
 //==============================================================================
@@ -462,17 +228,17 @@ void VoiceView::paint (juce::Graphics& g)
         if (! proc.uiScConnected.load()) hint = u8 ("Active l'entrée sidechain de vck dans ton DAW et envoie-y un synthé");
     }
     g.setColour (ui::text);
-    g.drawText (left, head, Justification::centredLeft);
+    g.drawText (venom::lower (left), head, Justification::centredLeft);
     if (sib > 0.25f)
     {
         g.setColour (ui::cyan.withAlpha (jlimit (0.f, 1.f, sib)));
-        g.drawText ("CONSONNE", head, Justification::centredRight);
+        g.drawText (venom::lower ("CONSONNE"), head, Justification::centredRight);
     }
     if (hint.isNotEmpty())
     {
         g.setColour (ui::dim);
         g.setFont (ui::font (12.f * s, true, 0.05f));
-        g.drawFittedText (hint, plot.reduced (20.f * s).toNearestInt(), Justification::centredTop, 2);
+        g.drawFittedText (venom::lower (hint), plot.reduced (20.f * s).toNearestInt(), Justification::centredTop, 2);
     }
 
     // clavier : notes de la porteuse (glace) et notes MIDI recues (bleu)
@@ -494,7 +260,7 @@ void VoiceView::paint (juce::Graphics& g)
             {
                 g.setColour (Colours::black.withAlpha (0.55f));
                 g.setFont (ui::font (7.5f * s, true));
-                g.drawText ("C" + String (k / 12 - 1), kr.removeFromBottom (11.f * s), Justification::centred);
+                g.drawText (venom::lower ("C" + String (k / 12 - 1)), kr.removeFromBottom (11.f * s), Justification::centred);
             }
             x += ww;
         }
@@ -517,7 +283,7 @@ void VoiceView::paint (juce::Graphics& g)
         g.fillRoundedRectangle (m.withTop (m.getBottom() - h), 2.f);
         g.setColour (ui::dim);
         g.setFont (ui::font (8.f * s, true));
-        g.drawText (t, lab, Justification::centred);
+        g.drawText (venom::lower (t), lab, Justification::centred);
     };
     meters.removeFromLeft (8.f * s);
     drawMeter (meters.removeFromLeft (16.f * s).withTrimmedTop (22.f * s), inL, "IN");
@@ -556,7 +322,7 @@ void MidiRoll::paint (juce::Graphics& g)
         g.fillPath (dashed);
         g.setFont (ui::font (13.f * s, true, 0.15f));
         g.setColour (dropHover ? ui::cyan : ui::text);
-        g.drawText (u8 ("GLISSE UN FICHIER .MID ICI"), r.withTrimmedBottom (r.getHeight() * 0.25f), Justification::centred);
+        g.drawText (venom::lower (u8 ("GLISSE UN FICHIER .MID ICI")), r.withTrimmedBottom (r.getHeight() * 0.25f), Justification::centred);
         g.setFont (ui::font (10.f * s));
         g.setColour (ui::dim);
         g.drawText (u8 ("ou clique pour écrire tes notes (piano roll)"), r.withTrimmedTop (r.getHeight() * 0.3f), Justification::centred);
@@ -601,7 +367,7 @@ void MidiRoll::paint (juce::Graphics& g)
     }
     g.setColour (ui::text);
     g.setFont (ui::font (9.f * s, true, 0.08f));
-    g.drawText (clip.name + "  -  " + String ((int) (L / 4)) + " mes.  " + String ((int) clip.notes.size()) + " notes",
+    g.drawText (venom::lower (clip.name) + "  -  " + String ((int) (L / 4)) + " mes.  " + String ((int) clip.notes.size()) + " notes",
                 Rectangle<float> (r.getX() + 30.f * s, r.getY() + 1.f, r.getWidth() - 34.f * s, 12.f * s), Justification::centredRight);
     if (dropHover)
     {
@@ -640,7 +406,7 @@ void PitchGraph::paint (juce::Graphics& g)
         {
             g.setColour (((m - key) % 12 + 12) % 12 == 0 ? ui::green : ui::dim);
             g.setFont (ui::font (8.5f * s, true));
-            g.drawText (noteName ((float) m), Rectangle<float> (r.getX() + 2.f, y - 6.f, 28.f * s, 12.f), Justification::centredLeft);
+            g.drawText (venom::lower (noteName ((float) m)), Rectangle<float> (r.getX() + 2.f, y - 6.f, 28.f * s, 12.f), Justification::centredLeft);
         }
     }
     const float dx = plot.getWidth() / (float) (N - 1);
@@ -718,10 +484,8 @@ void BankView::paint (juce::Graphics& g)
 //==============================================================================
 PresetBrowser::PresetBrowser (VckProcessor& p) : proc (p)
 {
-    search.setTextToShowWhenEmpty (u8 ("Rechercher un preset…"), ui::dim);
-    search.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff0b0f15));
-    search.setColour (juce::TextEditor::outlineColourId, ui::edge);
-    search.setFont (ui::font (15.f));
+    search.setTextToShowWhenEmpty (u8 ("rechercher un preset…"), venom::dim);
+    search.setFont (venom::font (15.f));
     search.onTextChange = [this] { rebuildTiles(); };
     addAndMakeVisible (search);
     closeBtn.onClick = [this] { if (onClose) onClose(); };
@@ -729,21 +493,25 @@ PresetBrowser::PresetBrowser (VckProcessor& p) : proc (p)
     importBtn.onClick = [this] { if (onImport) onImport(); };
     folderBtn.onClick = [this] { proc.presets.openFolder(); };
     exportBtn.onClick = [this] { if (onExport) onExport(); };
-    closeBtn.setButtonText (u8 ("FERMER"));
-    folderBtn.setButtonText (u8 ("DOSSIER"));
+    closeBtn.setButtonText (u8 ("fermer"));
+    folderBtn.setButtonText (u8 ("dossier"));
+    saveBtn.setTooltip (u8 ("Sauve le réglage actuel comme preset utilisateur."));
     exportBtn.setTooltip (u8 ("Exporte le réglage actuel dans un fichier .preset, où tu veux (pour le partager)."));
-    importBtn.setTooltip (u8 ("Importe des fichiers .preset (copiés dans ton dossier de presets)"));
-    folderBtn.setTooltip (u8 ("Ouvre le dossier des presets (Documents/vck/Presets)"));
+    importBtn.setTooltip (u8 ("Importe des fichiers .preset (copiés dans ton dossier de presets)."));
+    folderBtn.setTooltip (u8 ("Ouvre le dossier des presets (Documents/vck/Presets)."));
     for (auto* b : { &closeBtn, &saveBtn, &importBtn, &folderBtn, &exportBtn }) addAndMakeVisible (b);
-    closeBtn.setColour (juce::TextButton::buttonOnColourId, ui::cyan);
     closeBtn.setToggleState (true, juce::dontSendNotification);
+    viewport.setViewedComponent (&tileHolder, false);
+    viewport.setScrollBarsShown (true, false);
+    viewport.setScrollBarThickness (8);
+    addAndMakeVisible (viewport);
     refresh();
 }
 
 void PresetBrowser::syncSelection()
 {
     const auto cur = proc.presets.getCurrent();
-    for (auto* t : tiles) t->setToggleState (t->getButtonText() == cur, juce::dontSendNotification);
+    for (auto* t : tiles) t->setToggleState (t->getName() == cur, juce::dontSendNotification);
 }
 
 void PresetBrowser::refresh()
@@ -752,11 +520,11 @@ void PresetBrowser::refresh()
     juce::StringArray cats { "TOUS" };
     for (auto& [c, names] : proc.presets.getFactoryByCategory()) cats.add (c);
     if (! proc.presets.getUserNames().isEmpty()) cats.add ("MES PRESETS");
+    if (! cats.contains (category)) category = "TOUS";
     for (auto& c : cats)
     {
         auto* b = catBtns.add (new juce::TextButton (c));
         b->getProperties().set ("tab", true);
-        b->setColour (juce::TextButton::buttonOnColourId, ui::violet);
         b->setToggleState (c == category, juce::dontSendNotification);
         b->onClick = [this, c] { category = c; for (auto* x : catBtns) x->setToggleState (x->getButtonText() == c, juce::dontSendNotification); rebuildTiles(); };
         addAndMakeVisible (b);
@@ -764,29 +532,97 @@ void PresetBrowser::refresh()
     rebuildTiles();
 }
 
+namespace
+{
+    // tuile de preset : clic = charger ; clic droit (preset utilisateur) = renommer / supprimer
+    struct PresetTile : juce::TextButton
+    {
+        std::function<void()> onRightClick;
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            if (e.mods.isPopupMenu()) { if (onRightClick) onRightClick(); return; }
+            juce::TextButton::mouseDown (e);
+        }
+    };
+}
+
 void PresetBrowser::rebuildTiles()
 {
     tiles.clear();
     const auto q = search.getText().trim().toLowerCase();
-    auto addTile = [&] (const juce::String& name, const juce::String& cat)
+    auto addTile = [&] (const juce::String& name, const juce::String& cat, bool user)
     {
         if (category != "TOUS" && category != cat) return;
         if (q.isNotEmpty() && ! name.toLowerCase().contains (q) && ! proc.presets.getInfo (name).toLowerCase().contains (q)) return;
-        auto* b = tiles.add (new juce::TextButton (name));
-        b->setColour (juce::TextButton::buttonOnColourId, ui::cyan);
+        auto* b = new PresetTile();
+        tiles.add (b);
+        b->setName (name);
+        b->setButtonText (name);
         b->setToggleState (name == proc.presets.getCurrent(), juce::dontSendNotification);
-        b->setTooltip (cat + "  -  " + proc.presets.getInfo (name));
+        b->setTooltip (user ? u8 ("Preset utilisateur. Clic droit : renommer, supprimer.") : proc.presets.getInfo (name));
+        b->getProperties().set ("title", name);
+        b->setColour (juce::TextButton::buttonOnColourId, venom::accent);
         b->onClick = [this, name]
         {
             proc.presets.load (name);
-            for (auto* t : tiles) t->setToggleState (t->getButtonText() == name, juce::dontSendNotification);
+            syncSelection();
         };
-        addAndMakeVisible (b);
+        if (user)
+            b->onRightClick = [this, name, b] { userPresetMenu (name, b); };
+        tileHolder.addAndMakeVisible (b);
     };
     for (auto& [c, names] : proc.presets.getFactoryByCategory())
-        for (auto& n : names) addTile (n, c);
-    for (auto& n : proc.presets.getUserNames()) addTile (n, "MES PRESETS");
+        for (auto& n : names) addTile (n, c, false);
+    for (auto& n : proc.presets.getUserNames()) addTile (n, "MES PRESETS", true);
     resized();
+}
+
+void PresetBrowser::userPresetMenu (const juce::String& name, juce::Component* target)
+{
+    juce::PopupMenu m;
+    m.addSectionHeader (name);
+    m.addItem (1, u8 ("renommer…"));
+    m.addItem (2, u8 ("supprimer (corbeille)"));
+    juce::Component::SafePointer<PresetBrowser> safe (this);
+    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (target), [safe, name] (int r)
+    {
+        if (safe == nullptr || r == 0) return;
+        auto file = PresetManager::getDirectory().getChildFile (name + ".preset");
+        if (r == 2)
+        {
+            const bool wasCurrent = safe->proc.presets.getCurrent() == name;
+            const auto keep = safe->proc.presets.getCurrent();
+            if (safe->proc.presets.remove (name))
+            {
+                if (! wasCurrent) safe->proc.presets.setCurrentName (keep);   // remove() revient au 1er preset : seulement si c'etait le courant
+                if (safe->onMessage) safe->onMessage (u8 ("preset supprimé (dans la corbeille) : ") + name);
+            }
+            else if (safe->onMessage) safe->onMessage (u8 ("impossible de supprimer ") + name);
+            safe->refresh();
+            return;
+        }
+        auto* w = new juce::AlertWindow (u8 ("renommer le preset"), u8 ("nouveau nom :"), juce::MessageBoxIconType::NoIcon, safe.getComponent());
+        w->addTextEditor ("name", name);
+        w->addButton ("ok", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("annuler", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w, name, file] (int res)
+        {
+            if (res != 1 || safe == nullptr) return;
+            const auto n = juce::File::createLegalFileName (w->getTextEditorContents ("name").trim());
+            auto dest = file.getSiblingFile (n + ".preset");
+            juce::String msg;
+            if (n.isEmpty() || n == name) return;
+            if (safe->proc.presets.isFactory (n) || dest.exists()) msg = u8 ("ce nom existe déjà : ") + n;
+            else if (file.moveFileTo (dest))
+            {
+                if (safe->proc.presets.getCurrent() == name) safe->proc.presets.setCurrentName (n);
+                msg = u8 ("preset renommé : ") + n;
+            }
+            else msg = u8 ("impossible de renommer ") + name;
+            if (safe->onMessage) safe->onMessage (msg);
+            safe->refresh();
+        }), true);
+    });
 }
 
 void PresetBrowser::resized()
@@ -809,22 +645,27 @@ void PresetBrowser::resized()
     for (auto* b : catBtns) { b->setBounds (left.removeFromTop (px (34))); left.removeFromTop (px (4)); }
     a.removeFromLeft (px (16));
     tileArea = a;
-    const int cols = 3, th = px (38), gap = px (8);
-    const int tw = (a.getWidth() - gap * (cols - 1)) / cols;
+    viewport.setBounds (a);
+    const int cols = 3, th = px (38), gap = px (8), sb = viewport.getScrollBarThickness() + px (4);
+    const int rows = (tiles.size() + cols - 1) / cols;
+    const int contentH = juce::jmax (a.getHeight(), rows * (th + gap));
+    const int cw = a.getWidth() - (contentH > a.getHeight() ? sb : 0);
+    const int tw = (cw - gap * (cols - 1)) / cols;
+    tileHolder.setBounds (0, 0, cw, contentH);
     for (int i = 0; i < tiles.size(); ++i)
-        tiles[i]->setBounds (a.getX() + (i % cols) * (tw + gap), a.getY() + (i / cols) * (th + gap), tw, th);
+        tiles[i]->setBounds ((i % cols) * (tw + gap), (i / cols) * (th + gap), tw, th);
 }
 
 void PresetBrowser::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colours::black.withAlpha (0.72f));
+    g.fillAll (juce::Colours::black.withAlpha (0.82f));
     const float s = (float) getWidth() / 1240.f;
-    drawPanelFrame (g, panel.toFloat(), ui::cyan, s);
-    drawPanelTitle (g, panel.toFloat(), "PRESETS", ui::cyan, s);
+    venom::drawPanel (g, panel.toFloat(), s);
+    venom::drawPanelTitle (g, panel.toFloat(), "presets", s);
     if (tiles.isEmpty())
     {
-        g.setColour (ui::dim);
-        g.setFont (ui::font (13.f * s));
-        g.drawText (u8 ("Aucun preset ne correspond."), tileArea, juce::Justification::centredTop);
+        g.setColour (venom::dim);
+        g.setFont (venom::font (13.f * s));
+        g.drawText (u8 ("aucun preset ne correspond."), tileArea, juce::Justification::centredTop);
     }
 }

@@ -983,8 +983,11 @@ int main()
         ed.reset (p.createEditor());
         ve = dynamic_cast<VckEditor*> (ed.get());
         pump (3);
-        std::printf ("  reouverture : %d x %d (projet : 1085 x 805)\n", ed->getWidth(), ed->getHeight());
-        CHECK (ed->getWidth() == 1085 && p.editorWidth.load() == 1085, "taille du projet a la reouverture");
+        // (sur un petit ecran, la fenetre est ramenee a ce qui tient, sans perdre la taille du projet)
+        const auto expect = VckEditor::validSize (1085);
+        std::printf ("  reouverture : %d x %d (projet : 1085 x 805, attendu sur cet ecran : %d x %d)\n",
+                     ed->getWidth(), ed->getHeight(), expect.getWidth(), expect.getHeight());
+        CHECK (ed->getBounds() == expect && expect.getWidth() <= 1085 && p.editorWidth.load() == 1085, "taille du projet a la reouverture");
         // 2) tailles invalides -> taille par defaut ; limites et proportions tenues
         CHECK (VckEditor::validSize (-5) == def && VckEditor::validSize (99999) == def && VckEditor::validSize (12) == def, "taille invalide -> defaut");
         ed->setBoundsConstrained ({ 0, 0, 100, 100 });
